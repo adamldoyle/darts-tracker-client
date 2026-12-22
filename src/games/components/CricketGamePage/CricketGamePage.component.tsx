@@ -1,6 +1,5 @@
-import { FC, FormEvent, useEffect, useMemo, useState } from 'react';
-import { Badge, Button, Slide, Box, Drawer, Grid, Typography, IconButton, Tooltip, makeStyles } from '@material-ui/core';
-import { useSelector } from 'react-redux';
+import { FC, FormEvent, useEffect, useState } from 'react';
+import { Badge, Box, Drawer, Grid, Typography, IconButton, Tooltip, makeStyles } from '@material-ui/core';
 import { DartRound, DartThrow, GameEvent, ICricketGameData, IPlayerCricketStats, RoundInfo } from 'store/games/types';
 import { RadioButtonChecked, RadioButtonUnchecked, Close } from '@material-ui/icons';
 import {
@@ -8,14 +7,13 @@ import {
   DartboardWrapper,
   getScoringNumberFromBed,
   isDoubleScore, isMissScore,
-  isTripleScore, MISSED_DART, TickerGameEventsProps,
+  isTripleScore, MISSED_DART, GameTicker,
 } from '../../../scoreboard/components';
 import { useHistory } from 'react-router-dom';
 import { playerUtils } from 'shared/utils';
 import { DartScore } from '../../../scoreboard/components/DartScore';
 import { getIsSameRound } from '../../../store/games/helpers';
-import { selectors as leagueSelectors } from 'store/leagues/slice';
-import { getPlayerColor } from '../../../shared/utils/player';
+import { useDartThrows, usePlayerColors } from '../../../scoreboard/hooks';
 
 const useStyles = makeStyles((theme) => ({
   formField: {
@@ -54,43 +52,8 @@ const useStyles = makeStyles((theme) => ({
     marginLeft: theme.spacing(3),
     marginRight: theme.spacing(3),
   },
-  playerRound: {
-    marginRight: theme.spacing(1),
-    marginLeft: theme.spacing(1),
-    borderRightStyle: 'solid',
-    borderBottomStyle: 'solid',
-    borderRightWidth: theme.spacing(0.75),
-    borderBottomWidth: theme.spacing(0.75),
-    borderRadius: theme.shape.borderRadius,
-  },
   editingModeDartBoard: {
     background: `radial-gradient(circle at center, ${theme.palette.secondary.main} 0, ${theme.palette.grey[200]} 100%)`,
-  },
-  ticker: {
-    zIndex: 1,
-    position: 'sticky',
-    bottom: 0,
-    width: "100%",
-    color: theme.palette.primary.contrastText,
-    background: `linear-gradient(0deg, #171717, 80%, ${theme.palette.secondary.main})`,
-    borderTopLeftRadius: theme.shape.borderRadius,
-    borderTopRightRadius: theme.shape.borderRadius,
-    border: `2px inset ${theme.palette.grey[500]}`,
-  },
-  tickerScores: {
-    paddingTop: theme.spacing(0.5),
-    paddingBottom: theme.spacing(0.5),
-    paddingLeft: '32px',
-    overflowX: 'scroll',
-    scrollbarWidth: 'none',
-    backgroundColor: '#171717',
-    borderRadius: theme.shape.borderRadius,
-    border: `2px inset ${theme.palette.grey[500]}`,
-    whiteSpace: 'nowrap',
-  },
-  tickerRoundNumber: {
-    padding: theme.spacing(1),
-    backgroundColor: theme.palette.secondary.main,
   },
   missButton: {
     padding: theme.spacing(4),
@@ -254,27 +217,12 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     events: [{ eventName: 'New Game', eventDescription: 'Cricket game created.', roundInfo: { round: 0, player: '_game_', dart: null }}]
   });
 
-  const [editCurrentDart, setEditCurrentDart] = useState<1 | 2 | 3 | null>(null);
-  const [dart1, setDart1] = useState<DartThrow>(null);
-  const [dart2, setDart2] = useState<DartThrow>(null);
-  const [dart3, setDart3] = useState<DartThrow>(null);
+  const { darts, selectedDart, throwDart, toggleSelectedDart, clearSelectedDart, clearDarts } = useDartThrows();
   const [editScore, setEditScore] = useState<RoundInfo | null>(null);
   const [saving, setSaving] = useState(false);
   const [showFunStats, setShowFunStats] = useState(false);
-  const leaguePlayerMembers = useSelector(leagueSelectors.selectLeaguePlayerEmails);
 
-  const playerColorMap = useMemo(() => {
-    const newPlayers: string[] = [];
-    return gameData.config.players.reduce<Record<string, string>>((acc, playerKey) => {
-      let _leagueIndex = leaguePlayerMembers.indexOf(playerKey);
-      if (_leagueIndex === -1) {
-        _leagueIndex = leaguePlayerMembers.length+newPlayers.length;
-        newPlayers.push(playerKey);
-      }
-      acc[playerKey] = getPlayerColor(playerKey, _leagueIndex);
-      return acc;
-    }, {});
-  },[leaguePlayerMembers, gameData.playerStats]);
+  const playerColorMap = usePlayerColors(gameData.config.players);
 
   const playerStats = gameData?.playerStats ?? {};
   const rounds = gameData?.rounds ?? [{}];
@@ -308,9 +256,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     newRounds[currentRound][currentPlayer] = [_newScore?.[0] ?? MISSED_DART, _newScore?.[1] ?? MISSED_DART, _newScore?.[2] ?? MISSED_DART];
     const newGameData = buildCricketGameData(gameData?.config, newRounds);
     setGameData(newGameData);
-    setDart1(null)
-    setDart2(null);
-    setDart3(null);
+    clearDarts();
     setSaving(false);
   };
 
@@ -320,34 +266,27 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     }
     setSaving(true);
     if (!gameData?.config || !editScore || editScore.dart === null) return;
-    setGameData((_prev) => {
-      const newRounds = [..._prev.rounds];
-      newRounds[editScore.round][editScore.player][editScore.dart ?? 0] = _newScore;
-      return {
-        ..._prev,
-        rounds: newRounds,
-      }
-    });
+    const newRounds = [...rounds];
+    const newTurn: DartRound[string] = [...newRounds[editScore.round][editScore.player]];
+    newTurn[editScore.dart] = _newScore;
+    newRounds[editScore.round] = { ...newRounds[editScore.round], [editScore.player]: newTurn };
+    setGameData(buildCricketGameData(gameData.config, newRounds));
     setEditScore(null);
     setSaving(false);
   };
 
   const addScore = (evt?: FormEvent) => {
     evt?.preventDefault();
-    saveScore([dart1, dart2, dart3]);
+    saveScore(darts);
   };
 
   const handleDartboardClick = (details: DartboardClickDetails) => {
     if (!!editScore) {
       saveEditScore(details);
-    } else if (!dart1 || editCurrentDart === 1) {
-      setDart1(details);
-    } else if (!dart2 || editCurrentDart === 2) {
-      setDart2(details);
-    } else if (!dart3 || editCurrentDart === 3) {
-      setDart3(details);
+      clearSelectedDart();
+    } else {
+      throwDart(details);
     }
-    setEditCurrentDart(null);
   };
 
   const playerHasMostHits = (player: string) => {
@@ -385,7 +324,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     if (!userStats) return false;
     const unfinishedEntries = Object.entries(userStats.scoringNumberStatus).filter(([scoreNum,_]) => (gameData?.config?.scoringNumbers ?? []).includes(parseInt(scoreNum))).filter(([_, hits]) => hits < 3);
     const otherPlayerStats = Object.entries(playerStats).filter(([_player,_]) => _player !== player).map(([_, ps]) => ps.scoringTotal)
-    const allScoringNumbersScored = !(gameData?.config?.scoringNumbers ?? []).some((scn) => Object.keys(userStats.scoringNumberStatus).includes(`${scn}`));
+    const allScoringNumbersScored = !(gameData?.config?.scoringNumbers ?? []).some((scn) => !Object.keys(userStats.scoringNumberStatus).includes(`${scn}`));
     return allScoringNumbersScored && unfinishedEntries?.length === 0 && otherPlayerStats.every((s) => s > userStats.scoringTotal);
   };
   const isLeader = (player: string) => {
@@ -469,7 +408,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
             </Box>
           </Grid>
           <Grid item>
-            {!gameOver ? (
+            {!gameOver || editScore ? (
               <Badge anchorOrigin={{
                 vertical: 'bottom',
                 horizontal: 'right',
@@ -491,79 +430,42 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
           </Grid>
         </Grid>
       </Box>
-      <Box className={classes.ticker}>
-        <Grid container>
-          <Grid item xs={1}>
-            <Box display="flex" height="100%" alignItems="center">
-              <Button variant="text" color="secondary" onClick={() => setShowFunStats(true)}>
-                Stats
-              </Button>
-            </Box>
-          </Grid>
-          <Grid item xs={6}>
-            <Box display="flex" width="100%" className={classes.tickerScores}>
-              <Box display="flex" flexDirection="row-reverse">
-                <Box padding={1}><Typography>Cut-Throat Cricket</Typography></Box>
-                {rounds.map((round, index) => (
-                  <>
-                    <Box className={classes.tickerRoundNumber}>{index+1}</Box>
-                    {Object.entries(round).map(([player, scores]) => (
-                      <Slide key={`${player}_round_${index}_scores`} direction="right" in={true} timeout={800}>
-                        <Box key={`${player}_round_${index}_scores`} display="flex">
-                          <Tooltip title={`${playerUtils.displayName(player)} round # ${index + 1}`}>
-                            <Box display="flex" className={classes.playerRound} justifyContent="row-reverse" style={{
-                              backgroundColor: playerColorMap[player] ?? '#808080',
-                              borderColor: playerColorMap[player] ?? '#808080',
-                            }}>
-                              {scores.map((dart, idx) =>
-                                <DartScore
-                                  key={`${player}_round_${index}_score_${idx}`}
-                                  position={idx=== 0 ? 'left' : idx === (scores.length - 1) ? 'right': 'default'}
-                                  dart={dart}
-                                  onClick={() => {
-                                    setEditCurrentDart(null);
-                                    setEditScore(getIsSameRound(editScore, { player, round: index, dart: idx}) ? null : {player, round: index, dart: idx});
-                                  }}
-                                  selected={getIsSameRound(editScore, { player, round: index, dart: idx})}
-                                  roundInfo={{ player, round: index, dart: idx}}
-                                  gameEvents={gameData.events}
-                                />
-                              )}
-                            </Box>
-                          </Tooltip>
-                        </Box>
-                      </Slide>
-                    ))}
-                  </>
-                ))}
-              </Box>
-              <TickerGameEventsProps events={gameData.events} />
-            </Box>
-          </Grid>
-          <Grid item xs={5}>
-            <Box display="flex" height="100%" justifyContent="space-between" paddingX={2} alignItems="center">
-              <Typography variant="h6">Current player: {playerUtils.displayName(currentPlayer)}</Typography>
-              <form onSubmit={addScore}>
-                <Box display="flex" flexDirection="row" justifyContent="flex-end">
-                  <DartScore disabled={!!editScore} onClick={() => {
-                    setEditScore(null);
-                    setEditCurrentDart(editCurrentDart === 3 ? null : 3);
-                  }} position="left" dart={dart3} selected={editCurrentDart === 3} />
-                  <DartScore disabled={!!editScore} onClick={() => {
-                    setEditScore(null);
-                    setEditCurrentDart(editCurrentDart === 2 ? null : 2)
-                  }} dart={dart2} selected={editCurrentDart === 2} />
-                  <DartScore disabled={!!editScore} onClick={() => {
-                    setEditScore(null);
-                    setEditCurrentDart(editCurrentDart === 1 ? null : 1)
-                  }} position="right" dart={dart1} selected={editCurrentDart === 1} />
-                  <Button disabled={!!editScore} type="submit" color="secondary">Save score</Button>
-                </Box>
-              </form>
-            </Box>
-          </Grid>
-        </Grid>
-      </Box>
+      <GameTicker
+        title="Cut-Throat Cricket"
+        rounds={rounds}
+        renderPlayerRound={(player, index) =>
+          rounds[index][player].map((dart, idx, scores) => {
+            const roundInfo = { player, round: index, dart: idx };
+            const selected = getIsSameRound(editScore, roundInfo);
+            return (
+              <DartScore
+                key={`${player}_round_${index}_score_${idx}`}
+                position={idx === 0 ? 'left' : idx === scores.length - 1 ? 'right' : 'default'}
+                dart={dart}
+                onClick={() => {
+                  clearSelectedDart();
+                  setEditScore(selected ? null : roundInfo);
+                }}
+                selected={selected}
+                roundInfo={roundInfo}
+                gameEvents={gameData.events}
+              />
+            );
+          })
+        }
+        playerColors={playerColorMap}
+        events={gameData.events}
+        currentPlayer={currentPlayer}
+        darts={darts}
+        selectedDart={selectedDart}
+        onSelectDart={(index) => {
+          setEditScore(null);
+          toggleSelectedDart(index);
+        }}
+        onSubmit={addScore}
+        disabled={!!editScore}
+        onStatsClick={() => setShowFunStats(true)}
+      />
       <Drawer anchor="left"
               open={showFunStats}
               variant="persistent"

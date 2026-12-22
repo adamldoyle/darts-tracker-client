@@ -26,6 +26,11 @@ export type IAllPlayerGameStats = Record<string, IPlayerGameStats>;
 export interface IGameData {
   config: IGameConfig;
   rounds: IRounds;
+  /**
+   * Darts behind each total in `rounds`, by the same round index. Turns entered before darts were tracked have no entry.
+   * A null dart was not thrown because the turn had already ended.
+   */
+  dartRounds?: DartRound[];
   playerStats: IAllPlayerGameStats;
 }
 

@@ -1,14 +1,173 @@
-import { render } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route } from 'react-router-dom';
+import { API } from 'aws-amplify';
+import { buildGameData } from 'store/games/helpers';
+import { DartRound, IRounds } from 'store/games/types';
+import { MISSED_DART } from '../DartboardWrapper';
 import { Scoreboard, ScoreboardProps } from './Scoreboard.component';
+
+jest.mock('aws-amplify', () => ({ API: { get: jest.fn(), put: jest.fn() } }));
+jest.mock('react-redux', () => ({ useSelector: (selector: (state: unknown) => unknown) => selector({}) }));
+jest.mock('store/leagues/slice', () => {
+  const league = { leagueKey: 'league' };
+  const emails = ['alice@example.com', 'bob@example.com'];
+  return {
+    selectors: {
+      selectEloKFactor: () => 32,
+      selectSelectedLeague: () => league,
+      selectLeaguePlayerEmails: () => emails,
+    },
+  };
+});
+jest.mock('store/games/slice', () => {
+  const eloHistory = { finalElo: {}, eloHistory: [] };
+  return {
+    CLOSE_BREAKPOINT: 30,
+    selectors: { selectFilteredEloHistory: () => eloHistory },
+    hooks: { useMonitoredData: () => ({ makeStale: () => undefined }) },
+  };
+});
+
+const ALICE = 'alice@example.com';
+const BOB = 'bob@example.com';
 
 describe('Scoreboard', () => {
   const DEFAULT_PROPS: ScoreboardProps = {};
 
-  const renderComponent = (props: Partial<ScoreboardProps>) => {
-    return render(<Scoreboard {...DEFAULT_PROPS} {...props} />);
-  }
+  const renderComponent = async (rounds: IRounds = [{}], goal = 301, dartRounds?: DartRound[]) => {
+    (API.get as jest.Mock).mockResolvedValue({
+      game: { data: buildGameData({ datePlayed: 0, players: [ALICE, BOB], goal }, rounds, dartRounds) },
+    });
+    (API.put as jest.Mock).mockResolvedValue({});
+    render(
+      <MemoryRouter initialEntries={['/game/game1']}>
+        <Route path="/game/:gameId">
+          <Scoreboard {...DEFAULT_PROPS} />
+        </Route>
+      </MemoryRouter>,
+    );
+    await screen.findByText('Scores');
+  };
 
-  test('renders', () => {
-    renderComponent({});
+  const throwDart = (bed: string, score: number) => {
+    act(() => {
+      document.querySelector('#dartboard')?.dispatchEvent(new CustomEvent('throw', { detail: { bed, ring: '', score } }));
+    });
+  };
+
+  const save = async () => {
+    fireEvent.click(screen.getByText('Save score'));
+    await waitFor(() => expect(API.put).toHaveBeenCalled());
+    await act(async () => undefined);
+  };
+
+  const dart = (bed: string, score: number) => ({ bed, ring: '', score });
+  const savedRounds = () => (API.put as jest.Mock).mock.calls[0][2].body.rounds;
+  const savedDartRounds = () => (API.put as jest.Mock).mock.calls[0][2].body.dartRounds;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('renders', async () => {
+    await renderComponent();
+    expect(screen.getByText('Current player: alice')).toBeInTheDocument();
+  });
+
+  test('saves the darts with their total, filling blanks as misses, and advances the player', async () => {
+    await renderComponent();
+    throwDart('T20', 60);
+    throwDart('S5', 5);
+    expect(screen.getByText('This turn: 65')).toBeInTheDocument();
+    await save();
+    expect(savedRounds()).toEqual([{ [ALICE]: 65 }]);
+    expect(savedDartRounds()).toEqual([{ [ALICE]: [dart('T20', 60), dart('S5', 5), MISSED_DART] }]);
+    expect(screen.getByText('Current player: bob')).toBeInTheDocument();
+  });
+
+  test('requires a dart before saving', async () => {
+    await renderComponent();
+    expect(screen.getByText('Save score').closest('button')).toBeDisabled();
+    fireEvent.click(screen.getByText('Miss'));
+    await save();
+    expect(savedRounds()).toEqual([{ [ALICE]: 0 }]);
+  });
+
+  test('replaces a selected dart', async () => {
+    await renderComponent();
+    throwDart('T20', 60);
+    throwDart('S5', 5);
+    fireEvent.click(screen.getByText('T20'));
+    throwDart('S1', 1);
+    expect(screen.getByText('This turn: 6')).toBeInTheDocument();
+  });
+
+  test('ignores a fourth dart', async () => {
+    await renderComponent();
+    [1, 2, 3, 4].forEach((score) => throwDart(`S${score}`, score));
+    expect(screen.getByText('This turn: 6')).toBeInTheDocument();
+  });
+
+  test('ends the turn on a bust and keeps the darts', async () => {
+    await renderComponent([{ [ALICE]: 30, [BOB]: 10 }], 40);
+    throwDart('S20', 20);
+    throwDart('S1', 1);
+    await save();
+    expect(savedRounds()[1]).toEqual({ [ALICE]: -1 });
+    expect(savedDartRounds()).toEqual([{}, { [ALICE]: [dart('S20', 20), null, null] }]);
+  });
+
+  test('editing a past dart rescores the game', async () => {
+    await renderComponent([{ [ALICE]: 30, [BOB]: 10 }, { [ALICE]: -1 }], 40, [
+      { [ALICE]: [dart('S18', 18), dart('S12', 12), MISSED_DART], [BOB]: [dart('S10', 10), MISSED_DART, MISSED_DART] },
+      { [ALICE]: [dart('S20', 20), null, null] },
+    ]);
+    fireEvent.click(screen.getByText('S18'));
+    throwDart('S2', 2);
+    await waitFor(() => expect(API.put).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(savedRounds()).toEqual([{ [ALICE]: 14, [BOB]: 10 }, { [ALICE]: 20 }]);
+  });
+
+  test('confirms before an edit removes later turns', async () => {
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    await renderComponent([{ [ALICE]: 10, [BOB]: 1 }, { [ALICE]: 5 }], 40, [
+      { [ALICE]: [dart('S10', 10), MISSED_DART, MISSED_DART], [BOB]: [dart('S1', 1), MISSED_DART, MISSED_DART] },
+      { [ALICE]: [dart('S5', 5), MISSED_DART, MISSED_DART] },
+    ]);
+    fireEvent.click(screen.getByText('S10'));
+    throwDart('D20', 40);
+    expect(confirm).toHaveBeenCalled();
+    expect(API.put).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  test('a player reopened by an edit catches up on the rounds they missed', async () => {
+    const miss: DartRound[string] = [MISSED_DART, MISSED_DART, MISSED_DART];
+    await renderComponent([{ [ALICE]: 40, [BOB]: 0 }, { [BOB]: 0 }, {}], 40, [
+      { [ALICE]: [dart('D20', 40), null, null], [BOB]: miss },
+      { [BOB]: miss },
+    ]);
+    fireEvent.click(screen.getByText('D20'));
+    throwDart('S7', 7);
+    await waitFor(() => expect(API.put).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(screen.getByText('Current player: alice')).toBeInTheDocument();
+    (API.put as jest.Mock).mockClear();
+    throwDart('S3', 3);
+    await save();
+    expect(savedRounds().slice(0, 2)).toEqual([{ [ALICE]: 7, [BOB]: 0 }, { [ALICE]: 3, [BOB]: 0 }]);
+  });
+
+  test('turns without darts show their total and are corrected through edit mode', async () => {
+    await renderComponent([{ [ALICE]: 37 }]);
+    const scores = screen.getAllByText('37');
+    fireEvent.click(scores[scores.length - 1]);
+    fireEvent.change(screen.getByDisplayValue('37'), { target: { value: '41' } });
+    fireEvent.click(screen.getByDisplayValue('Save changes'));
+    await waitFor(() => expect(API.put).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(savedRounds()).toEqual([{ [ALICE]: 41 }]);
+    expect(savedDartRounds()).toBeUndefined();
   });
 });

@@ -1,17 +1,28 @@
-import { useState, useRef, useEffect, FC, FormEvent, ChangeEvent, useMemo } from 'react';
+import { useState, useEffect, FC, FormEvent, ChangeEvent, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { API } from 'aws-amplify';
 import { useSelector } from 'react-redux';
-import { Box, CircularProgress, Tooltip, Typography } from '@material-ui/core';
+import { Box, Button, CircularProgress, Tooltip, Typography } from '@material-ui/core';
 import { selectors as leagueSelectors } from 'store/leagues/slice';
-import { DartboardWrapper, DartboardClickDetails } from '../DartboardWrapper';
-import { IEditRounds, IGameData } from 'store/games/types';
-import { buildGameData, comparePlayerStats } from 'store/games/helpers';
+import { DartboardWrapper, DartboardClickDetails, MISSED_DART } from '../DartboardWrapper';
+import { DartScore } from '../DartScore';
+import { DartRound, GameEvent, IEditRounds, IGameData, IRounds, RoundInfo } from 'store/games/types';
+import {
+  buildGameData,
+  comparePlayerStats,
+  completeTurn,
+  getIsSameRound,
+  rescoreRounds,
+  scoreTurn,
+  sumDarts,
+} from 'store/games/helpers';
 import { CLOSE_BREAKPOINT, selectors as gamesSelectors } from 'store/games/slice';
 import { playerUtils } from 'shared/utils';
 import { formatDivision, formatNumber } from 'shared/utils/numbers';
 import { hooks as gameHooks } from 'store/games/slice';
 import { DartsToClose } from '../DartsToClose';
+import { GameTicker } from '../GameTicker';
+import { useDartThrows, usePlayerColors } from '../../hooks';
 import { IRootState } from 'store/types';
 import { DEFAULT_ELO, calculateGameElos } from 'store/games/elo';
 import lawOfAverages from '../../../images/law-of-averages.gif';
@@ -20,6 +31,10 @@ import shanghai from '../../../images/shanghai.gif';
 
 export interface ScoreboardProps {}
 
+const NO_PLAYERS: string[] = [];
+
+const NOT_THROWN: DartboardClickDetails = { bed: '–', ring: '', score: 0 };
+
 export const saveGame = async (leagueKey: string | undefined, gameId: string, gameData: IGameData) => {
   if (!leagueKey) {
     return;
@@ -27,14 +42,6 @@ export const saveGame = async (leagueKey: string | undefined, gameId: string, ga
   await API.put('leagues', `/leagues/${leagueKey}/games/${gameId}`, {
     body: gameData,
   });
-};
-
-const parseScore = (rawScore: string): number => {
-  const score = parseInt(rawScore);
-  if (isNaN(score)) {
-    return 0;
-  }
-  return score;
 };
 
 const displayElo = (
@@ -85,12 +92,15 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const { makeStale: makeGamesStale } = gameHooks.useMonitoredData();
 
   const [gameData, setGameData] = useState<IGameData | undefined>();
-  const [throws, setThrows] = useState<number[]>([]);
-  const [score, setScore] = useState('0');
+  const { darts, selectedDart, throwDart, toggleSelectedDart, clearSelectedDart, clearDarts } = useDartThrows();
+  const [editScore, setEditScore] = useState<RoundInfo | null>(null);
+  // FIXME: Only covers scores entered since the page loaded, can we store or recalculate for advanced stats?
+  const [gameEvents, setGameEvents] = useState<GameEvent[]>([]);
   const [saving, setSaving] = useState(false);
-  const scoreRef = useRef<HTMLInputElement | null>(null);
   const [editModeScores, setEditModeScores] = useState<IEditRounds | undefined>();
   const [responsePop, setResponsePop] = useState<string | undefined>();
+
+  const playerColors = usePlayerColors(gameData?.config.players ?? NO_PLAYERS);
 
   const postGameEloData = useMemo(() => {
     if (!gameData) {
@@ -110,10 +120,6 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
       })();
     }
   }, [gameId, selectedLeague]);
-
-  useEffect(() => {
-    scoreRef.current?.focus();
-  }, [gameData]);
 
   if (!gameData) {
     return (
@@ -137,6 +143,11 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   );
   const currentPlayer = remainingRoundPlayers[0];
   const gameOver = !currentPlayer;
+  const turnTotal = sumDarts(darts);
+  const turnOver = !gameOver && turnTotal >= playerStats[currentPlayer].remaining;
+  const hasUntrackedTurns = rounds.some((round, roundNum) =>
+    Object.keys(round).some((player) => !gameData.dartRounds?.[roundNum]?.[player]),
+  );
   const newGame = currentRound === 0 && sortedPlayers.every((other) => other.roundsPlayed === 0);
 
   const showReaction = async (image: string) => {
@@ -173,44 +184,92 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     }
   };
 
-  const saveScore = async (_newScore: number, _throws?: number[]) => {
-    if (saving || !currentPlayer) {
-      return;
+  const addScoreEvent = (player: string, roundNum: number, newScore: number, remaining: number) => {
+    const name = playerUtils.displayName(player);
+    const roundInfo = { player, round: roundNum, dart: null };
+    let event: GameEvent;
+    if (newScore === -1) {
+      event = { roundInfo, eventName: 'Bust', eventDescription: `${name} stays at ${remaining}` };
+    } else if (remaining === 0) {
+      event = { roundInfo, eventName: 'Finished', eventDescription: `${name} closed with ${newScore}` };
+    } else {
+      event = { roundInfo, eventName: 'Score', eventDescription: `${name} scored ${newScore}, ${remaining} remaining` };
     }
-    setSaving(true);
-    const newRounds = [...rounds];
-    const newScore = _newScore > playerStats[currentPlayer].remaining ? -1 : _newScore;
-    newRounds[currentRound][currentPlayer] = newScore;
-    scoreReaction(currentPlayer, _throws);
-    const newGameData = buildGameData(gameData.config, newRounds);
+    setGameEvents((prevEvents) => [...prevEvents, event]);
+  };
+
+  const persistGame = async (newGameData: IGameData) => {
     setGameData(newGameData);
-    setThrows([]);
-    setScore('0');
-    scoreRef.current?.focus();
     await saveGame(selectedLeague?.leagueKey, gameId, newGameData);
     makeGamesStale();
     setSaving(false);
   };
 
-  const addScore = (evt?: FormEvent) => {
+  const addScore = async (evt?: FormEvent) => {
     evt?.preventDefault();
-    saveScore(parseScore(score), throws);
-  };
-
-  const addBust = () => {
-    if (saving) {
+    if (saving || !currentPlayer || !darts[0]) {
       return;
     }
-    saveScore(-1);
+    setSaving(true);
+    const { remaining } = playerStats[currentPlayer];
+    // An edit can reopen a player who had closed, leaving them behind the current round
+    const roundNum = rounds.findIndex((round) => round[currentPlayer] === undefined);
+    const turn = completeTurn(darts, remaining);
+    const newScore = scoreTurn(turn, remaining);
+    const newRounds = [...rounds];
+    newRounds[roundNum][currentPlayer] = newScore;
+    const newDartRounds = rounds.map((_, i) => ({ ...gameData.dartRounds?.[i] }));
+    newDartRounds[roundNum][currentPlayer] = turn;
+    scoreReaction(
+      currentPlayer,
+      turn.flatMap((dart) => (dart ? [dart.score] : [])),
+    );
+    const newGameData = buildGameData(gameData.config, newRounds, newDartRounds);
+    addScoreEvent(currentPlayer, roundNum, newScore, newGameData.playerStats[currentPlayer].remaining);
+    clearDarts();
+    await persistGame(newGameData);
   };
 
-  const handleDartboardClick = (details: DartboardClickDetails) => {
-    setScore((parseScore(score) + details.score).toString());
-    setThrows((prevThrows) => {
-      const updates = [...prevThrows];
-      updates.push(details.score);
-      return updates;
-    });
+  /** Returns false if the user backed out. */
+  const saveEdit = async (editedRounds: IRounds, editedDartRounds?: DartRound[]) => {
+    const rescored = rescoreRounds(gameData.config, editedRounds, editedDartRounds);
+    if (
+      rescored.removedTurns > 0 &&
+      !window.confirm(
+        `This edit closes a player's game early and removes ${rescored.removedTurns} later turn(s). Continue?`,
+      )
+    ) {
+      return false;
+    }
+    setSaving(true);
+    await persistGame(
+      buildGameData(gameData.config, rescored.rounds, gameData.dartRounds ? rescored.dartRounds : undefined),
+    );
+    return true;
+  };
+
+  const saveEditedDart = async ({ player, round, dart: dartIndex }: RoundInfo, dart: DartboardClickDetails) => {
+    if (saving || dartIndex === null) {
+      return;
+    }
+    const newDartRounds = rounds.map((_, i) => ({ ...gameData.dartRounds?.[i] }));
+    const turn: DartRound[string] = [...newDartRounds[round][player]];
+    turn[dartIndex] = dart;
+    newDartRounds[round][player] = turn;
+    setEditScore(null);
+    await saveEdit(rounds, newDartRounds);
+  };
+
+  const handleDartboardClick = ({ bed, ring, score }: DartboardClickDetails) => {
+    if (editModeScores) {
+      return;
+    }
+    const dart = { bed, ring, score };
+    if (editScore) {
+      saveEditedDart(editScore, dart);
+    } else if (!turnOver || selectedDart !== null) {
+      throwDart(dart);
+    }
   };
 
   const onEditScoreChange = (roundNum: number, player: string) => (evt: ChangeEvent<HTMLInputElement>) => {
@@ -223,13 +282,18 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     setEditModeScores(newScores);
   };
 
+  const renderRoundScore = (roundNum: number, player: string) => {
+    const roundScore = rounds[roundNum]?.[player];
+    return roundScore === -1 ? 'x' : roundScore;
+  };
+
   const renderScore = (roundNum: number, player: string) => {
-    if (editModeScores) {
+    // Totals with darts behind them are corrected by editing the darts
+    if (editModeScores && rounds[roundNum]?.[player] !== undefined && !gameData.dartRounds?.[roundNum]?.[player]) {
       const roundScore = editModeScores[roundNum]?.[player];
       return <input value={roundScore} onChange={onEditScoreChange(roundNum, player)} />;
     } else {
-      const roundScore = rounds[roundNum]?.[player];
-      return roundScore === -1 ? 'x' : roundScore;
+      return renderRoundScore(roundNum, player);
     }
   };
 
@@ -248,6 +312,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
           : gameData.config.forfeits?.filter((other) => other !== player) ?? [],
       },
       rounds,
+      gameData.dartRounds,
     );
     setGameData(newGameData);
     await saveGame(selectedLeague?.leagueKey, gameId, newGameData);
@@ -257,9 +322,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const toggleEditMode = async (cancel: boolean = false) => {
     if (editModeScores) {
       if (!cancel) {
-        setSaving(true);
-        const newGameData = buildGameData(
-          gameData.config,
+        const saved = await saveEdit(
           editModeScores.map((round) =>
             Object.entries(round).reduce<Record<string, number>>((acc, [email, score]) => {
               if (score !== '') {
@@ -268,15 +331,14 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
               return acc;
             }, {}),
           ),
+          gameData.dartRounds,
         );
-        setGameData(newGameData);
-        await saveGame(selectedLeague?.leagueKey, gameId, newGameData);
-        makeGamesStale();
-        setSaving(false);
+        if (!saved) {
+          return;
+        }
       }
       setEditModeScores(undefined);
-      scoreRef.current?.focus();
-    } else {
+      } else {
       setEditModeScores(
         rounds.map((round) =>
           Object.entries(round).reduce<Record<string, string>>((acc, [email, score]) => {
@@ -285,6 +347,13 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
           }, {}),
         ),
       );
+    }
+  };
+
+  const openEditMode = () => {
+    if (!editModeScores && !saving) {
+      setEditScore(null);
+      toggleEditMode();
     }
   };
 
@@ -321,9 +390,63 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     return null;
   };
 
+  const renderTickerScore = (player: string, roundNum: number) => {
+    const turn = gameData.dartRounds?.[roundNum]?.[player];
+    if (!turn) {
+      return (
+        <Box paddingX={2} paddingY={1} style={{ backgroundColor: '#171717', cursor: 'pointer' }} onClick={openEditMode}>
+          <Typography>{renderRoundScore(roundNum, player)}</Typography>
+        </Box>
+      );
+    }
+    return turn.map((dart, idx) => {
+      const roundInfo = { player, round: roundNum, dart: idx };
+      const selected = getIsSameRound(editScore, roundInfo);
+      return (
+        <DartScore
+          key={idx}
+          position={idx === 0 ? 'left' : idx === turn.length - 1 ? 'right' : 'default'}
+          dart={dart ?? NOT_THROWN}
+          onClick={() => {
+            if (editModeScores) {
+              return;
+            }
+            clearSelectedDart();
+            setEditScore(selected ? null : roundInfo);
+          }}
+          selected={selected}
+        />
+      );
+    });
+  };
+
+  const renderDartboard = () => (
+    <div style={{ marginTop: 20 }}>
+      {editScore && (
+        <Typography>
+          Throw a replacement for {playerUtils.displayName(editScore.player)}'s dart {(editScore.dart ?? 0) + 1} in round{' '}
+          {editScore.round + 1}
+        </Typography>
+      )}
+      <DartboardWrapper size={(window.innerHeight * (80/100))} onClick={handleDartboardClick} />
+      <Button variant="outlined" onClick={() => handleDartboardClick(MISSED_DART)}>
+        Miss
+      </Button>
+    </div>
+  );
+
   return (
-    <div>
-      <div style={{ display: 'flex', gap: 20, marginTop: 20, flexWrap: 'wrap' }}>
+    <>
+      <div
+        style={{
+          display: 'flex',
+          gap: 20,
+          marginTop: 20,
+          flexWrap: 'wrap',
+          alignContent: 'flex-start',
+          minHeight: '100vh',
+        }}
+      >
         <div style={{ flex: '1 0 min-content', overflowX: 'scroll', maxWidth: '100%' }}>
           <h2 style={{ textAlign: 'center' }}>Scores</h2>
           {newGame && <>Click player name to toggle their forfeit status prior to game beginning.</>}
@@ -395,7 +518,13 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
             </tfoot>
           </table>
           <div style={{ marginTop: 5 }}>
-            <input type="button" onClick={() => toggleEditMode()} value={editModeScores ? 'Save changes' : 'Oops'} />
+            {(editModeScores || hasUntrackedTurns) && (
+              <input
+                type="button"
+                onClick={() => (editModeScores ? toggleEditMode() : openEditMode())}
+                value={editModeScores ? 'Save changes' : 'Oops'}
+              />
+            )}
             {editModeScores && <input type="button" onClick={() => toggleEditMode(true)} value="Cancel" />}
           </div>
           <div style={{ display: 'flex', marginTop: 5, justifyContent: 'end' }}>
@@ -411,18 +540,8 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
               Remaining: {playerStats[currentPlayer].remaining}{' '}
               <DartsToClose remaining={playerStats[currentPlayer].remaining} />
             </h3>
-            {!editModeScores && (
-              <div style={{ marginTop: 20 }}>
-                <form onSubmit={addScore}>
-                  <input ref={scoreRef} value={score} onChange={(evt) => setScore(evt.target.value)} />
-                  <input type="submit" value="Save score" disabled={saving} />
-                  <input type="button" value="Bust!" onClick={addBust} disabled={saving} />
-                </form>
-              </div>
-            )}
-            <div style={{ marginTop: 20 }}>
-              <DartboardWrapper size={400} onClick={handleDartboardClick} />
-            </div>
+            <h3>This turn: {turnTotal > playerStats[currentPlayer].remaining ? 'Bust!' : turnTotal}</h3>
+            {renderDartboard()}
           </div>
         )}
         {gameOver && (
@@ -434,9 +553,27 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
                 {displayElo(sortedPlayer.email, preGameElo, postGameEloData)}
               </h3>
             ))}
+            {editScore && renderDartboard()}
           </div>
         )}
       </div>
-    </div>
+      <GameTicker
+        title={`${gameConfig.goal}`}
+        rounds={rounds}
+        renderPlayerRound={renderTickerScore}
+        playerColors={playerColors}
+        events={gameEvents}
+        currentPlayer={currentPlayer}
+        darts={darts}
+        selectedDart={selectedDart}
+        onSelectDart={(index) => {
+          setEditScore(null);
+          toggleSelectedDart(index);
+        }}
+        onSubmit={addScore}
+        disabled={saving || !!editScore || !!editModeScores}
+        submitDisabled={!darts[0]}
+      />
+    </>
   );
 };
