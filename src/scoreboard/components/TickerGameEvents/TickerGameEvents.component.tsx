@@ -1,101 +1,186 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Box, makeStyles, Typography } from '@material-ui/core';
 import { GameEvent } from '../../../store/games/types';
-import { toast, cssTransition, Bounce } from 'react-toastify';
-import { Box, Collapse, makeStyles, Typography } from '@material-ui/core';
-import bagOfDicks from '../../../images/bag-of-dicks.gif';
-import './static.css';
+
+const ENTER_MS = 300;
+const EXIT_MS = 300;
+const SHORT_HOLD_MS = 2200;
+const SCROLL_START_DELAY_MS = 600;
+const SCROLL_END_HOLD_MS = 600;
+const SCROLL_PX_PER_SEC = 90;
+const MIN_SCROLL_MS = 1200;
 
 const useStyles = makeStyles((theme) => ({
-  basicEvent: {
-    backgroundColor: theme.palette.primary.dark,
+  banner: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 2,
+    display: 'flex',
+    alignItems: 'center',
+    background: `linear-gradient(90deg, ${theme.palette.secondary.dark} 0%, #1f1f1f 35%, #171717 100%)`,
     color: theme.palette.primary.contrastText,
+    borderRadius: theme.shape.borderRadius,
+    overflow: 'hidden',
+    pointerEvents: 'none',
+    transition: `transform ${ENTER_MS}ms ease-out, opacity ${ENTER_MS}ms ease-out`,
   },
-  imageToast: {
-    width: '500px',
-    height: '500px',
-    background: `radial-gradient(circle at center, ${theme.palette.grey[500]} 0, transparent 65%)`,
-    boxShadow: 'none',
+  bannerHidden: {
+    transform: 'translateY(100%)',
+    opacity: 0,
   },
-  textToast: {
-    background: 'transparent',
-    boxShadow: 'none',
+  bannerVisible: {
+    transform: 'translateY(0)',
+    opacity: 1,
   },
-  textSign: {
-    borderRadius: theme.spacing(1),
-    border: `2px inset ${theme.palette.grey[500]}`,
-    backgroundColor: theme.palette.secondary.dark,
+  badge: {
+    flexShrink: 0,
+    height: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    padding: theme.spacing(0, 1.5),
+    backgroundColor: theme.palette.secondary.main,
     color: theme.palette.secondary.contrastText,
+    fontWeight: 700,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    fontSize: '0.75rem',
+  },
+  textViewport: {
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+    padding: theme.spacing(0, 2),
+  },
+  textTrack: {
+    display: 'inline-block',
+    whiteSpace: 'nowrap',
+    willChange: 'transform',
   },
 }));
 
-interface TickerGameEventsProps {
- events: GameEvent[];
+export interface TickerGameEventsComponentProps {
+  events: GameEvent[];
 }
 
 const getEventId = (event: GameEvent) => {
-  return `${event.roundInfo.round}_${event.roundInfo.player}_${event.roundInfo.dart ?? 'none'}_${event.eventName}`
-}
+  return `${event.roundInfo.round}_${event.roundInfo.player}_${event.roundInfo.dart ?? 'none'}_${event.eventName}`;
+};
 
-const BagOfDicks = () => {
-  return (
-    <Box display="flex" justifyContent="center">
-      <img src={bagOfDicks} alt="bag_of_dicks_text" width="50%" />
-    </Box>
-  )
-}
+type BannerPhase = 'entering' | 'showing' | 'exiting';
 
-const CustomWrapperAnimation = ({ title, text }: { title: string; text: string }) => {
+export const TickerGameEvents = ({ events }: TickerGameEventsComponentProps) => {
   const classes = useStyles();
-  return (
-    <Box>
-      <Collapse in={!!title} timeout={5000}>
-        <Box height="200px"></Box>
-      </Collapse>
-      <Box p={3} className={classes.textSign}>
-        <Typography>{title}</Typography>
-        <Typography variant="caption">{text}</Typography>
-      </Box>
-    </Box>
-  )
-}
+  const shownEventIdsRef = useRef<Set<string>>(new Set());
+  const [queue, setQueue] = useState<GameEvent[]>([]);
+  const [phase, setPhase] = useState<BannerPhase>('entering');
+  const [scrollState, setScrollState] = useState<{ offset: number; durationMs: number }>({
+    offset: 0,
+    durationMs: 0,
+  });
 
-export const TickerGameEventsProps = ({events}: TickerGameEventsProps) => {
-  const classes = useStyles();
-  const [shownEvents, setShownEvents] = useState<string[]>([]);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLSpanElement | null>(null);
 
-  // FIXME: we should show events one at a time and delay the entry of subsequent events
   useEffect(() => {
-    const _showingEvents: string[] = [];
-    events.forEach(event => {
+    const newEvents: GameEvent[] = [];
+    events.forEach((event) => {
       const eventId = getEventId(event);
-      if (!shownEvents.includes(eventId)) {
-        _showingEvents.push(eventId);
-        toast(`${event.eventName}: ${event.eventDescription}`, {
-          position: 'bottom-left',
-          className: classes.basicEvent,
-          transition: Bounce,
-          hideProgressBar: true,
-          delay: 500*(_showingEvents.length),
-        });
-        // toast(BagOfDicks, {
-        //   position: 'top-left',
-        //   transition: Slide,
-        //   className: classes.imageToast,
-        // });
-        // toast(<CustomWrapperAnimation text={event.eventDescription} title={event.eventName} />, {
-        //   position: 'top-left',
-        //   transition: Bounce,
-        //   className: classes.textToast,
-        //   hideProgressBar: true,
-        //   autoClose: false,
-        // });
+      if (!shownEventIdsRef.current.has(eventId)) {
+        shownEventIdsRef.current.add(eventId);
+        newEvents.push(event);
       }
     });
-    setShownEvents((_prev) => [..._prev, ..._showingEvents]);
+    if (newEvents.length > 0) {
+      setQueue((prev) => [...prev, ...newEvents]);
+    }
   }, [events]);
 
+  const activeEvent = queue[0];
+  const activeEventId = activeEvent ? getEventId(activeEvent) : null;
+
+  useLayoutEffect(() => {
+    if (!activeEventId) {
+      return;
+    }
+
+    setPhase('entering');
+    setScrollState({ offset: 0, durationMs: 0 });
+
+    const timers: number[] = [];
+    const rafId = window.requestAnimationFrame(() => {
+      setPhase('showing');
+
+      const viewportWidth = viewportRef.current?.clientWidth ?? 0;
+      const textWidth = textRef.current?.scrollWidth ?? 0;
+      const overflow = Math.max(0, textWidth - viewportWidth);
+
+      if (overflow > 0) {
+        const scrollDurationMs = Math.max(MIN_SCROLL_MS, Math.round((overflow / SCROLL_PX_PER_SEC) * 1000));
+        timers.push(
+          window.setTimeout(() => {
+            setScrollState({ offset: overflow, durationMs: scrollDurationMs });
+          }, ENTER_MS + SCROLL_START_DELAY_MS),
+        );
+        timers.push(
+          window.setTimeout(() => {
+            setPhase('exiting');
+          }, ENTER_MS + SCROLL_START_DELAY_MS + scrollDurationMs + SCROLL_END_HOLD_MS),
+        );
+        timers.push(
+          window.setTimeout(() => {
+            setQueue((prev) => prev.slice(1));
+          }, ENTER_MS + SCROLL_START_DELAY_MS + scrollDurationMs + SCROLL_END_HOLD_MS + EXIT_MS),
+        );
+      } else {
+        timers.push(
+          window.setTimeout(() => {
+            setPhase('exiting');
+          }, ENTER_MS + SHORT_HOLD_MS),
+        );
+        timers.push(
+          window.setTimeout(() => {
+            setQueue((prev) => prev.slice(1));
+          }, ENTER_MS + SHORT_HOLD_MS + EXIT_MS),
+        );
+      }
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [activeEventId]);
+
+  if (!activeEvent) {
+    return null;
+  }
+
   return (
-    <>
-    </>
-  )
-}
+    <Box
+      role="status"
+      aria-live="polite"
+      className={`${classes.banner} ${phase === 'showing' ? classes.bannerVisible : classes.bannerHidden}`}
+    >
+      <Box className={classes.badge}>{activeEvent.eventName}</Box>
+      <div ref={viewportRef} className={classes.textViewport}>
+        <span
+          ref={textRef}
+          className={classes.textTrack}
+          style={{
+            transform: `translateX(-${scrollState.offset}px)`,
+            transition: scrollState.durationMs > 0 ? `transform ${scrollState.durationMs}ms linear` : 'none',
+          }}
+        >
+          <Typography component="span" variant="body1">
+            {activeEvent.eventDescription}
+          </Typography>
+        </span>
+      </div>
+    </Box>
+  );
+};
+
+export const TickerGameEventsProps = TickerGameEvents;

@@ -11,18 +11,26 @@ const QUICK_BAR_HEIGHT = 56;
 const useStyles = makeStyles((theme) => ({
   ticker: {
     zIndex: 1,
-    position: 'sticky',
-    bottom: 0,
     width: '100%',
     color: theme.palette.primary.contrastText,
     background: `linear-gradient(0deg, #171717, 80%, ${theme.palette.secondary.main})`,
     borderTopLeftRadius: theme.shape.borderRadius,
     borderTopRightRadius: theme.shape.borderRadius,
     border: `2px inset ${theme.palette.grey[500]}`,
+  },
+  sticky: {
+    position: 'sticky',
+    bottom: 0,
     // The app's QuickBar is fixed to the bottom of the viewport at these sizes
     [theme.breakpoints.down('sm')]: {
       bottom: QUICK_BAR_HEIGHT,
     },
+  },
+  tickerScoresContainer: {
+    position: 'relative',
+    width: '100%',
+    overflow: 'hidden',
+    borderRadius: theme.shape.borderRadius,
   },
   tickerScores: {
     paddingTop: theme.spacing(0.5),
@@ -67,6 +75,8 @@ export interface GameTickerProps {
   /** Blocks saving without disabling dart selection. */
   submitDisabled?: boolean;
   onStatsClick?: () => void;
+  /** Sticks to the bottom of the viewport. Turn off inside a layout that already places the ticker. */
+  sticky?: boolean;
 }
 
 export const GameTicker: FC<GameTickerProps> = ({
@@ -83,6 +93,7 @@ export const GameTicker: FC<GameTickerProps> = ({
   disabled = false,
   submitDisabled = false,
   onStatsClick,
+  sticky = true,
 }) => {
   const classes = useStyles();
 
@@ -97,10 +108,10 @@ export const GameTicker: FC<GameTickerProps> = ({
   );
 
   return (
-    <Box className={classes.ticker}>
+    <Box className={`${classes.ticker} ${sticky ? classes.sticky : ''}`}>
       <Grid container>
         {onStatsClick && (
-          <Grid item xs={12} md={1}>
+          <Grid item xs="auto">
             <Box display="flex" height="100%" alignItems="center">
               <Button variant="text" color="secondary" onClick={onStatsClick}>
                 Stats
@@ -108,51 +119,55 @@ export const GameTicker: FC<GameTickerProps> = ({
             </Box>
           </Grid>
         )}
-        <Grid item xs={12} md={onStatsClick ? 6 : 7}>
-          <Box display="flex" width="100%" className={classes.tickerScores}>
-            <Box display="flex" flexDirection="row-reverse">
-              <Box padding={1}>
-                <Typography>{title}</Typography>
+        <Grid item xs style={{ minWidth: 0 }}>
+          <Box className={classes.tickerScoresContainer}>
+            <Box display="flex" width="100%" className={classes.tickerScores}>
+              <Box display="flex" flexDirection="row-reverse">
+                <Box padding={1}>
+                  <Typography>{title}</Typography>
+                </Box>
+                {rounds.map((round, index) => (
+                  <Fragment key={index}>
+                    <Box className={classes.tickerRoundNumber}>{index + 1}</Box>
+                    {Object.keys(round).map((player) => (
+                      <Slide key={`${player}_round_${index}_scores`} direction="right" in={true} timeout={800}>
+                        <Box display="flex">
+                          <Tooltip title={`${playerUtils.displayName(player)} round # ${index + 1}`}>
+                            <Box
+                              display="flex"
+                              className={classes.playerRound}
+                              justifyContent="row-reverse"
+                              style={{
+                                backgroundColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
+                                borderColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
+                              }}
+                            >
+                              {renderPlayerRound(player, index)}
+                            </Box>
+                          </Tooltip>
+                        </Box>
+                      </Slide>
+                    ))}
+                  </Fragment>
+                ))}
               </Box>
-              {rounds.map((round, index) => (
-                <Fragment key={index}>
-                  <Box className={classes.tickerRoundNumber}>{index + 1}</Box>
-                  {Object.keys(round).map((player) => (
-                    <Slide key={`${player}_round_${index}_scores`} direction="right" in={true} timeout={800}>
-                      <Box display="flex">
-                        <Tooltip title={`${playerUtils.displayName(player)} round # ${index + 1}`}>
-                          <Box
-                            display="flex"
-                            className={classes.playerRound}
-                            justifyContent="row-reverse"
-                            style={{
-                              backgroundColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
-                              borderColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
-                            }}
-                          >
-                            {renderPlayerRound(player, index)}
-                          </Box>
-                        </Tooltip>
-                      </Box>
-                    </Slide>
-                  ))}
-                </Fragment>
-              ))}
             </Box>
             <TickerGameEvents events={events} />
           </Box>
         </Grid>
-        <Grid item xs={12} md={5}>
+        <Grid item xs={12} md="auto">
           <Box display="flex" height="100%" justifyContent="space-between" paddingX={2} alignItems="center">
             {currentPlayer ? (
               <>
-                <Typography variant="h6">Current player: {playerUtils.displayName(currentPlayer)}</Typography>
+                <Typography variant="h6" style={{ marginRight: 16 }}>
+                  Current player: {playerUtils.displayName(currentPlayer)}
+                </Typography>
                 <form onSubmit={onSubmit}>
                   <Box display="flex" flexDirection="row" justifyContent="flex-end" alignItems="center">
                     {renderDart(2, 'left')}
                     {renderDart(1, 'default')}
                     {renderDart(0, 'right')}
-                    <Button disabled={disabled || submitDisabled} type="submit" color="secondary">
+                    <Button disabled={disabled || submitDisabled} type="submit" color="secondary" style={{ whiteSpace: 'nowrap' }}>
                       Save score
                     </Button>
                   </Box>
