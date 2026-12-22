@@ -1,5 +1,5 @@
 import { FC, FormEvent, useEffect, useState } from 'react';
-import { Box, Drawer, Typography, IconButton, Tooltip, makeStyles } from '@material-ui/core';
+import { Box, Drawer, Typography, IconButton, Tooltip, fade, makeStyles, useTheme, Badge } from '@material-ui/core';
 import { DartRound, DartThrow, GameEvent, ICricketGameData, IPlayerCricketStats, RoundInfo } from 'store/games/types';
 import { RadioButtonChecked, RadioButtonUnchecked, Close } from '@material-ui/icons';
 import {
@@ -22,11 +22,13 @@ const useStyles = makeStyles((theme) => ({
   cricketTable: {
     width: '100%',
     height: '100%',
+    borderCollapse: 'collapse',
     '& tr td:nth-child(even)': {
       backgroundColor: '#2b2b2b',
     },
     '& tr td': {
       padding: '8px',
+      transition: 'background-color 200ms ease, box-shadow 200ms ease',
     },
     // The default icon colors are meant for light backgrounds
     '& .MuiSvgIcon-colorDisabled': {
@@ -34,6 +36,35 @@ const useStyles = makeStyles((theme) => ({
     },
     '& .MuiSvgIcon-colorPrimary': {
       color: theme.palette.primary.light,
+    },
+  },
+  activePlayerColumn: {
+    position: 'relative',
+    zIndex: 1,
+    '$cricketTable tr &': {
+      paddingLeft: theme.spacing(3),
+      paddingRight: theme.spacing(3),
+    },
+    // Lighter than the other columns' icons to stand out from the player color tint
+    '$cricketTable & .MuiSvgIcon-colorDisabled': {
+      color: 'rgba(255, 255, 255, 0.5)',
+    },
+    '$cricketTable & .MuiSvgIcon-colorPrimary': {
+      color: '#c5cae9',
+    },
+    '$cricketTable & .MuiSvgIcon-colorSecondary': {
+      color: '#ff80ab',
+    },
+  },
+  // Fits more players in the sidebar before it has to scroll sideways
+  compactTable: {
+    '&$cricketTable tr td': {
+      paddingLeft: theme.spacing(0.5),
+      paddingRight: theme.spacing(0.5),
+    },
+    '&$cricketTable tr $activePlayerColumn': {
+      paddingLeft: theme.spacing(2),
+      paddingRight: theme.spacing(2),
     },
   },
   drawer: {
@@ -75,12 +106,16 @@ const useStyles = makeStyles((theme) => ({
       cursor: 'pointer',
       background: `linear-gradient(0deg, #171717, 30%, ${theme.palette.background.paper})`,
     },
-  }
+  },
 }));
 
 const BOARD_PADDING = 16;
+const COMPACT_TABLE_PLAYERS = 5;
+const DEFAULT_PLAYER_COLOR = '#808080';
+// Low enough that white text stays readable on the dark background, even if the player's color is white
+const ACTIVE_TINT_OPACITY = 0.3;
 
-const calculateNumberOfHits = (scoringNumber: number, player: string, rounds: DartRound[], ) => {
+const calculateNumberOfHits = (scoringNumber: number, player: string, rounds: DartRound[]) => {
   const playerScores = rounds.map((round) => {
     return round[player];
   }).flat();
@@ -88,20 +123,20 @@ const calculateNumberOfHits = (scoringNumber: number, player: string, rounds: Da
   let numberOfHits = 0;
   matchingScores.forEach((dart) => {
     if (!dart) return;
-     if (isDoubleScore(dart?.bed)) {
+    if (isDoubleScore(dart?.bed)) {
       numberOfHits = numberOfHits + 2;
     } else if (isTripleScore(dart?.bed)) {
       numberOfHits = numberOfHits + 3;
     } else if (isMissScore(dart?.bed)) {
-       //no change
-     } else {
-       numberOfHits++;
-     }
+      //no change
+    } else {
+      numberOfHits++;
+    }
   });
   return numberOfHits;
-}
+};
 
-const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCricketStats>, roundScore: [DartThrow, DartThrow ,DartThrow], player: string, scoringNumbers: number[] = [], addEvent: (event: GameEvent) => void) => {
+const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCricketStats>, roundScore: [DartThrow, DartThrow, DartThrow], player: string, scoringNumbers: number[] = [], addEvent: (event: GameEvent) => void) => {
   roundScore.forEach((dartThrown, index) => {
     const hitNumber = getScoringNumberFromBed(dartThrown?.bed);
     if (isNaN(hitNumber)) return;
@@ -111,23 +146,23 @@ const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCri
     const hitCountWithDart = isDoubleScore(dartThrown?.bed) ? 2 : isTripleScore(dartThrown?.bed) ? 3 : isMissScore(dartThrown?.bed) ? 0 : 1;
     if (Object.keys(currentPlayerScoringStatus).includes(`${hitNumber}`) && scoringNumbers.includes(hitNumber) && hitCountWithDart > 0) {
       const hitTotal = (currentPlayerScoringStatus[hitNumber] ?? 0) + hitCountWithDart;
-      const playersKeysToIterate = Object.keys(playerStats).filter((pk) => (playerStats[pk].scoringNumberStatus?.[hitNumber] ?? 0) < 3 && pk !== player)
+      const playersKeysToIterate = Object.keys(playerStats).filter((pk) => (playerStats[pk].scoringNumberStatus?.[hitNumber] ?? 0) < 3 && pk !== player);
       if (hitTotal > 3) {
-        let _scoreEventDescription = `${playerUtils.displayName(player)} scores on`
+        let _scoreEventDescription = `${playerUtils.displayName(player)} scores on`;
         playersKeysToIterate.forEach((pk) => {
           if ((currentPlayerScoringStatus[hitNumber] ?? 0) < 3) {
-            const partialMultipleScore = (((hitCountWithDart + (currentPlayerScoringStatus[hitNumber] ?? 0)) - 3) * hitNumber)
+            const partialMultipleScore = (((hitCountWithDart + (currentPlayerScoringStatus[hitNumber] ?? 0)) - 3) * hitNumber);
             playerStats[pk].scoringTotal += partialMultipleScore;
             _scoreEventDescription += ` ${playerUtils.displayName(pk)} (+${partialMultipleScore})`;
           } else {
             playerStats[pk].scoringTotal += (hitCountWithDart * hitNumber);
           }
-        })
+        });
         if (playersKeysToIterate.length > 0) {
           addEvent({
             roundInfo: { player, round: currentRound, dart: index },
             eventName: 'Score',
-            eventDescription: _scoreEventDescription
+            eventDescription: _scoreEventDescription,
           });
         }
       }
@@ -146,8 +181,8 @@ const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCri
         eventDescription: `${playerUtils.displayName(player)} hit scoring number [${hitNumber}] ${hitCountWithDart} time(s)`,
       });
     }
-  })
-}
+  });
+};
 
 const buildCricketGameData = (config: {
   datePlayed: number;
@@ -171,7 +206,7 @@ const buildCricketGameData = (config: {
         scoringTotal: 0,
       };
       return acc;
-    }, {})
+    }, {}),
   );
   const _gameData: ICricketGameData = { config, rounds, playerStats, events: gameEvents };
   if (
@@ -182,16 +217,17 @@ const buildCricketGameData = (config: {
     _gameData.rounds.push({});
   }
   return _gameData;
-}
+};
 
 const getTotalHits = (scoringNumberStatus: Record<number, number>, scoringNums: number[]) => {
   const sumScores = (scores: number[]) => scores.reduce<number>((acc, score) => acc + score, 0);
-  return sumScores(Object.entries(scoringNumberStatus).filter(([scoreNum,_]) => scoringNums.includes(parseInt(scoreNum))).map(([_, score]) => score <= 3 ? score : 3));
+  return sumScores(Object.entries(scoringNumberStatus).filter(([scoreNum, _]) => scoringNums.includes(parseInt(scoreNum))).map(([_, score]) => score <= 3 ? score : 3));
+};
+
+export interface CricketGamePageProps {
 }
 
-export interface CricketGamePageProps {}
-
-const CountUpScore = ({score}: {score: number}) => {
+const CountUpScore = ({ score }: { score: number }) => {
   const [localScore, setLocalScore] = useState(0);
 
   useEffect(() => {
@@ -204,19 +240,20 @@ const CountUpScore = ({score}: {score: number}) => {
     const iterations = Math.round(800 / 20);
     let ticks = 0;
     const iterate = setInterval(() => {
-      ticks++
-      setLocalScore(score + Math.floor(count*Math.log10(ticks/iterations)));
+      ticks++;
+      setLocalScore(score + Math.floor(count * Math.log10(ticks / iterations)));
       if (ticks === iterations) {
         clearInterval(iterate);
       }
-    }, 20)
+    }, 20);
   }, [score]);
 
-  return <b style={localScore < score ? { color: 'red'} : {}}>{localScore}</b>
-}
+  return <b style={localScore < score ? { color: '#ff8a80' } : {}}>{localScore}</b>;
+};
 
 export const CricketGamePage: FC<CricketGamePageProps> = () => {
   const classes = useStyles();
+  const theme = useTheme();
   const history = useHistory();
 
   const pageState: Partial<ICricketGameData> = (history?.location?.state ?? {}) as ICricketGameData;
@@ -224,12 +261,16 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
   const [gameData, setGameData] = useState<ICricketGameData>({
     config: {
       datePlayed: pageState.config?.datePlayed ?? new Date().getTime(),
-      scoringNumbers:  pageState.config?.scoringNumbers ?? [20, 19, 18, 17, 16, 15, 25],
+      scoringNumbers: pageState.config?.scoringNumbers ?? [20, 19, 18, 17, 16, 15, 25],
       players: pageState.config?.players ?? ['Player 1', 'Player 2'],
     },
     rounds: [{}],
     playerStats: {},
-    events: [{ eventName: 'New Game', eventDescription: 'Cricket game created.', roundInfo: { round: 0, player: '_game_', dart: null }}]
+    events: [{
+      eventName: 'New Game',
+      eventDescription: 'Cricket game created.',
+      roundInfo: { round: 0, player: '_game_', dart: null },
+    }],
   });
 
   const { darts, selectedDart, throwDart, toggleSelectedDart, clearSelectedDart, clearDarts } = useDartThrows();
@@ -259,7 +300,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
         {numberOfHits >= 3 ? <RadioButtonChecked color={color} /> : <RadioButtonUnchecked color={'disabled'} />}
       </>
     );
-  }
+  };
 
   const saveScore = async (_newScore: DartThrow[]) => {
     if (saving) {
@@ -308,37 +349,37 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     const userStats = playerStats[player];
     // Calculate total hits
     const totalHits: number = getTotalHits(userStats.scoringNumberStatus, gameData?.config?.scoringNumbers ?? []);
-    const allPlayerHitCount = Object.entries(playerStats).filter(([_player,_]) => _player !== player).map(([_, ps]) => getTotalHits(ps.scoringNumberStatus, gameData?.config?.scoringNumbers ?? []))
-    return allPlayerHitCount.every((s) => s < totalHits)
-  }
+    const allPlayerHitCount = Object.entries(playerStats).filter(([_player, _]) => _player !== player).map(([_, ps]) => getTotalHits(ps.scoringNumberStatus, gameData?.config?.scoringNumbers ?? []));
+    return allPlayerHitCount.every((s) => s < totalHits);
+  };
 
   const playerHasWinningScore = (player: string) => {
     const userStats = playerStats[player];
-    const otherPlayerStats = Object.entries(playerStats).filter(([_player,_]) => _player !== player).map(([_, ps]) => ps.scoringTotal)
+    const otherPlayerStats = Object.entries(playerStats).filter(([_player, _]) => _player !== player).map(([_, ps]) => ps.scoringTotal);
     // Player has least points scored on them
     return otherPlayerStats.every((s) => s > userStats.scoringTotal);
-  }
+  };
 
   const playerHasLeastHits = (player: string) => {
     const userStats = playerStats[player];
     // Calculate total hits
     const totalHits: number = getTotalHits(userStats.scoringNumberStatus, gameData?.config?.scoringNumbers ?? []);
-    const allPlayerHitCount = Object.entries(playerStats).filter(([_player,_]) => _player !== player).map(([_, ps]) => getTotalHits(ps.scoringNumberStatus, gameData?.config?.scoringNumbers ?? []))
+    const allPlayerHitCount = Object.entries(playerStats).filter(([_player, _]) => _player !== player).map(([_, ps]) => getTotalHits(ps.scoringNumberStatus, gameData?.config?.scoringNumbers ?? []));
     return allPlayerHitCount.every((s) => s > totalHits);
-  }
+  };
 
   const playerHasLosingScore = (player: string) => {
     const userStats = playerStats[player];
-    const otherPlayerStats = Object.entries(playerStats).filter(([_player,_]) => _player !== player).map(([_, ps]) => ps.scoringTotal)
+    const otherPlayerStats = Object.entries(playerStats).filter(([_player, _]) => _player !== player).map(([_, ps]) => ps.scoringTotal);
     // Player has more points scored on them
     return otherPlayerStats.every((s) => s < userStats.scoringTotal);
-  }
+  };
 
   const isWinner = (player: string) => {
     const userStats = playerStats[player];
     if (!userStats) return false;
-    const unfinishedEntries = Object.entries(userStats.scoringNumberStatus).filter(([scoreNum,_]) => (gameData?.config?.scoringNumbers ?? []).includes(parseInt(scoreNum))).filter(([_, hits]) => hits < 3);
-    const otherPlayerStats = Object.entries(playerStats).filter(([_player,_]) => _player !== player).map(([_, ps]) => ps.scoringTotal)
+    const unfinishedEntries = Object.entries(userStats.scoringNumberStatus).filter(([scoreNum, _]) => (gameData?.config?.scoringNumbers ?? []).includes(parseInt(scoreNum))).filter(([_, hits]) => hits < 3);
+    const otherPlayerStats = Object.entries(playerStats).filter(([_player, _]) => _player !== player).map(([_, ps]) => ps.scoringTotal);
     const allScoringNumbersScored = !(gameData?.config?.scoringNumbers ?? []).some((scn) => !Object.keys(userStats.scoringNumberStatus).includes(`${scn}`));
     return allScoringNumbersScored && unfinishedEntries?.length === 0 && otherPlayerStats.every((s) => s > userStats.scoringTotal);
   };
@@ -358,15 +399,39 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
   const playerEmoji = (player: string) => {
     if (isWinner(player)) {
       return <>&#128081;</>;
-    } else if (isLeader(player)) {
-      return <>&#11088;</>;
-    } else if (isLoser(player)) {
-      return <>&#128169;</>;
     }
-    return <>{'  '}</>;
+    return <>
+      {playerHasLosingScore(player) && playerHasLeastHits(player) ?
+        <Tooltip title="Worst score and least hits"><span>&#128169;</span></Tooltip> : <>
+          {playerHasLosingScore(player) && (<Tooltip title="Worst score"><span>&#127987;</span></Tooltip>)}
+          {playerHasLeastHits(player) && (
+            <Tooltip title="Least hits"><span>&#128584;</span></Tooltip>)}
+        </>}
+      {playerHasWinningScore(player) && playerHasMostHits(player) ?
+        <Tooltip title="Leading score and most hits"><span>&#129431;</span></Tooltip> : <>
+          {playerHasWinningScore(player) && (
+            <Tooltip title="Score leader"><span>&#127894;</span></Tooltip>)}
+          {playerHasMostHits(player) && (<Tooltip title="Most hits"><span>&#127993;</span></Tooltip>)}
+        </>}
+    </>;
   };
 
   const gameOver = Object.keys(gameData.playerStats).some((player) => isWinner(player));
+
+  const getColumnProps = (player: string, isHeader = false) => {
+    if (gameOver || player !== currentPlayer) {
+      return {};
+    }
+    const color = playerColorMap[player] ?? DEFAULT_PLAYER_COLOR;
+    return {
+      className: classes.activePlayerColumn,
+      style: {
+        backgroundColor: isHeader ? color : fade(color, ACTIVE_TINT_OPACITY),
+        color: isHeader ? theme.palette.getContrastText(color) : undefined,
+        boxShadow: `inset 3px 0 0 ${color}, inset -3px 0 0 ${color}, -10px 0 14px -6px ${color}, 10px 0 14px -6px ${color}`,
+      },
+    };
+  };
 
   // FIXME: add 'opt out' behavior to skip players when they have soft-won
 
@@ -374,46 +439,75 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     <>
       <GameLayout
         sidebar={
-          <table className={classes.cricketTable}>
+          <table
+            className={`${classes.cricketTable} ${
+              gameData.config.players.length >= COMPACT_TABLE_PLAYERS ? classes.compactTable : ''
+            }`}
+          >
             <thead>
             <tr>
               <td></td>
-              {gameData?.config.players.map((player) => (
-                <td style={{
-                  borderTopStyle: 'solid',
-                  borderTopWidth: '4px',
-                  borderTopColor: playerColorMap[player] ?? '#808080',
-                }}>{currentPlayer === player ? '> ' : ''}{playerUtils.displayName(player)}:&#9; {playerEmoji(player)}</td>
-              ))}
+              {gameData?.config.players.map((player) => {
+                const headerProps = getColumnProps(player, true);
+                return (
+                  <td
+                    key={player}
+                    {...headerProps}
+                    style={{
+                      ...headerProps.style,
+                      borderTopStyle: 'solid',
+                      borderTopWidth: '4px',
+                      borderTopColor: playerColorMap[player] ?? DEFAULT_PLAYER_COLOR,
+                      fontSize: '1.25em',
+                    }}
+                  >
+                    {currentPlayer === player ? '> ' : ''}{playerUtils.displayName(player)}
+                  </td>
+                );
+              })}
             </tr>
             </thead>
 
             <tbody>
             <tr>
-              <td>Score</td>
+              <td></td>
               {gameData?.config.players.map((player) => (
-                <td key={player}>
-                  <b><CountUpScore score={gameData?.playerStats?.[player]?.scoringTotal ?? 0} /></b>
+                <td
+                  key={player}
+                  {...getColumnProps(player)}
+                >
+                  <Badge badgeContent={playerEmoji(player)}>
+                    <b style={{ fontFamily: 'monospace', fontSize: '2.5em' }}><CountUpScore
+                      score={gameData?.playerStats?.[player]?.scoringTotal ?? 0} /></b>
+                  </Badge>
                 </td>
               ))}
             </tr>
-            {gameData?.config.scoringNumbers?.sort().map((scoringNumber) => (
-              <tr>
-                <td key={scoringNumber} style={{ fontWeight: 'bold' }}>
+            {gameData?.config.scoringNumbers?.sort().reverse().map((scoringNumber) => (
+              <tr key={scoringNumber}>
+                <td style={{ fontWeight: 'bold' }}>
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
+                      fontSize: '2em',
                     }}
                   >
                     {scoringNumber === 25 ? 'Bull' : scoringNumber}
                   </div>
                 </td>
-                {gameData?.config.players.map((player) => (
-                  <td key={`${player}_${scoringNumber}`} style={{ fontWeight: 'bold' }}>
-                    {renderPlayerScore(player, scoringNumber ?? 0)}
-                  </td>
-                ))}
+                {gameData?.config.players.map((player) => {
+                  const columnProps = getColumnProps(player);
+                  return (
+                    <td
+                      key={`${player}_${scoringNumber}`}
+                      {...columnProps}
+                      style={{ ...columnProps.style, fontWeight: 'bold' }}
+                    >
+                      {renderPlayerScore(player, scoringNumber ?? 0)}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
             </tbody>
@@ -503,7 +597,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
             </Tooltip>
           </Box>
         </Box>
-        <Box height="100%" padding={4} style={{ overflowY: 'scroll'}}>
+        <Box height="100%" padding={4} style={{ overflowY: 'scroll' }}>
           {!Object.entries(gameData.playerStats).length && (<Typography variant="subtitle1">No stats</Typography>)}
           {Object.entries(gameData.playerStats).map(([player, stats]) => {
             return (
@@ -515,7 +609,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
                   <p>Hits: {Object.entries(stats.scoringNumberStatus).map(([scNum, sc]) => !sc ? '' : `${scNum}: ${sc}, `)}</p>
                 </div>
               </div>
-            )
+            );
           })}
         </Box>
       </Drawer>
