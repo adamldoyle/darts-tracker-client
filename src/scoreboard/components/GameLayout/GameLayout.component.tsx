@@ -42,6 +42,21 @@ const useStyles = makeStyles((theme) => ({
       borderBottom: `1px solid ${theme.palette.grey[800]}`,
     },
   },
+  boardColumn: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column',
+  },
+  eventStrip: {
+    height: 48,
+    flexShrink: 0,
+    position: 'relative',
+    overflow: 'hidden',
+    borderBottom: `1px solid ${theme.palette.grey[800]}`,
+    backgroundColor: '#141414',
+  },
   board: {
     position: 'relative',
     flex: 1,
@@ -57,12 +72,14 @@ const useStyles = makeStyles((theme) => ({
 export interface GameLayoutProps {
   sidebar: ReactNode;
   ticker: ReactNode;
+  /** Optional dedicated strip above the dartboard for game event notifications. */
+  eventBanner?: ReactNode;
   /** Renders the board area, given the side length of the largest square that fits in it. */
   children: (boardSize: number) => ReactNode;
 }
 
 /** Fills the screen below the toolbar: a sidebar beside the board, above a full width ticker. */
-export const GameLayout: FC<GameLayoutProps> = ({ sidebar, ticker, children }) => {
+export const GameLayout: FC<GameLayoutProps> = ({ sidebar, ticker, eventBanner, children }) => {
   const classes = useStyles();
   const [boardRef, { width, height }] = useMeasure<HTMLDivElement>();
 
@@ -70,8 +87,11 @@ export const GameLayout: FC<GameLayoutProps> = ({ sidebar, ticker, children }) =
     <div className={classes.layout}>
       <div className={classes.main}>
         <aside className={classes.sidebar}>{sidebar}</aside>
-        <div ref={boardRef} className={classes.board}>
-          {children(Math.floor(Math.min(width, height)))}
+        <div className={classes.boardColumn}>
+          {eventBanner && <div className={classes.eventStrip}>{eventBanner}</div>}
+          <div ref={boardRef} className={classes.board}>
+            {children(Math.floor(Math.min(width, height)))}
+          </div>
         </div>
       </div>
       {ticker}

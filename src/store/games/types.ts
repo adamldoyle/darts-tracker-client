@@ -72,12 +72,15 @@ export interface RoundInfo {
   player: string;
   round: number;
   dart: number | null;
+  /** Present when an event condenses multiple darts from the same round. */
+  darts?: number[];
 }
 
 export interface GameEvent {
   roundInfo: RoundInfo;
   eventName: string;
   eventDescription: string;
+  sticky?: boolean;
 }
 
 export interface ICricketGameData {

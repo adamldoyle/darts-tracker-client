@@ -158,7 +158,13 @@ export const rescoreRounds = (config: IGameConfig, rounds: IRounds, dartRounds: 
 
 export const getIsSameRound = (aRound?: RoundInfo | null, bRound?: RoundInfo | null) => {
   if (aRound && bRound) {
-    return aRound.round === bRound.round && aRound.player === bRound.player && aRound.dart === bRound.dart;
+    if (aRound.round !== bRound.round || aRound.player !== bRound.player) {
+      return false;
+    }
+    if (aRound.darts && bRound.dart !== null) {
+      return aRound.darts.includes(bRound.dart);
+    }
+    return aRound.dart === bRound.dart;
   }
   return false;
-}
+};

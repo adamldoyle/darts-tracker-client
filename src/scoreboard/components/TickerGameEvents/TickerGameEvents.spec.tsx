@@ -11,19 +11,13 @@ const makeEvent = (round: number, eventName: string, eventDescription: string): 
 describe('TickerGameEvents', () => {
   beforeEach(() => {
     jest.useFakeTimers();
-    jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      cb(0);
-      return 1;
-    });
-    jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
-    jest.restoreAllMocks();
     jest.useRealTimers();
   });
 
-  test('shows events one at a time and disappears after finishing the queue', () => {
+  test('renders multiple events at the same time in staggered order', () => {
     const events = [
       makeEvent(0, 'Hit', 'alice hit 20'),
       makeEvent(1, 'Score', 'alice scores on bob (+20)'),
@@ -31,46 +25,48 @@ describe('TickerGameEvents', () => {
 
     render(<TickerGameEvents events={events} />);
 
+    act(() => {
+      jest.advanceTimersByTime(500);
+    });
+
     expect(screen.getByText('Hit')).toBeInTheDocument();
     expect(screen.getByText('alice hit 20')).toBeInTheDocument();
-    expect(screen.queryByText('alice scores on bob (+20)')).not.toBeInTheDocument();
-
-    act(() => {
-      jest.advanceTimersByTime(3000);
-    });
-
     expect(screen.getByText('Score')).toBeInTheDocument();
     expect(screen.getByText('alice scores on bob (+20)')).toBeInTheDocument();
-
-    act(() => {
-      jest.advanceTimersByTime(3000);
-    });
-
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  test('slides overflowing text horizontally before dismissing', () => {
-    const clientWidthSpy = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
-    const scrollWidthSpy = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(280);
-
-    render(<TickerGameEvents events={[makeEvent(0, 'Score', 'a very long breaking news message that overflows')]} />);
-
-    const textEl = screen.getByText('a very long breaking news message that overflows').parentElement!;
-    expect(textEl).toHaveStyle({ transform: 'translateX(-0px)' });
+  test('does not duplicate events that were already queued', () => {
+    const first = makeEvent(0, 'Score', 'alice scores on bob (+20)');
+    const { rerender } = render(<TickerGameEvents events={[first]} />);
 
     act(() => {
-      jest.advanceTimersByTime(950);
+      jest.advanceTimersByTime(100);
     });
 
-    expect(textEl).toHaveStyle({ transform: 'translateX(-180px)' });
+    rerender(<TickerGameEvents events={[first]} />);
 
     act(() => {
-      jest.advanceTimersByTime(4000);
+      jest.advanceTimersByTime(100);
     });
 
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getAllByText('alice scores on bob (+20)')).toHaveLength(1);
+  });
 
-    clientWidthSpy.mockRestore();
-    scrollWidthSpy.mockRestore();
+  test('highlights the event badge with the actor color and emphasizes scored-on player names', () => {
+    const playerColors = {
+      'alice@example.com': '#8dd3c7',
+      'bob@example.com': '#fb8072',
+    };
+    const event = makeEvent(0, 'Score', 'alice scores on bob (+20)');
+
+    render(<TickerGameEvents events={[event]} playerColors={playerColors} />);
+
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+
+    expect(screen.getByText('Score')).toHaveStyle({ backgroundColor: '#8dd3c7' });
+    expect(screen.getByText('alice')).toHaveStyle({ color: '#8dd3c7', fontWeight: '700' });
+    expect(screen.getByText('bob')).toHaveStyle({ color: '#fb8072', fontWeight: '700' });
   });
 });

@@ -24,7 +24,7 @@ ReactDOM.render(
     <Router>
       <Container component="main" maxWidth={false}>
         <CssBaseline />
-        <ToastContainer position="top-center" autoClose={5000} draggable={false} />
+        <ToastContainer enableMultiContainer position="top-center" autoClose={5000} draggable={false} />
         <AuthContextProvider sessionPingDelay={45}>
           <Provider store={store}>
             <PersistGate loading={null} persistor={persistor}>

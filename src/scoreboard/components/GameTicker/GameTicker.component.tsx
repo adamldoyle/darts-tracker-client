@@ -64,7 +64,8 @@ export interface GameTickerProps {
   rounds: Record<string, unknown>[];
   renderPlayerRound: (player: string, roundIndex: number) => ReactNode;
   playerColors: Record<string, string>;
-  events: GameEvent[];
+  /** Omit when events are rendered in a separate banner (such as GameLayout's eventBanner). */
+  events?: GameEvent[];
   /** Score entry is hidden when there is no current player. */
   currentPlayer?: string;
   darts: DartThrow[];
@@ -152,7 +153,7 @@ export const GameTicker: FC<GameTickerProps> = ({
                 ))}
               </Box>
             </Box>
-            <TickerGameEvents events={events} />
+            {events && <TickerGameEvents events={events} playerColors={playerColors} />}
           </Box>
         </Grid>
         <Grid item xs={12} md="auto">

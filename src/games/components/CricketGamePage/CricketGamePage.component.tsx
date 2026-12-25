@@ -7,7 +7,7 @@ import {
   DartboardWrapper,
   getScoringNumberFromBed,
   isDoubleScore, isMissScore,
-  isTripleScore, MISSED_DART, GameLayout, GameTicker,
+  isTripleScore, MISSED_DART, GameLayout, GameTicker, TickerGameEvents,
 } from '../../../scoreboard/components';
 import { useHistory } from 'react-router-dom';
 import { playerUtils } from 'shared/utils';
@@ -137,11 +137,12 @@ const calculateNumberOfHits = (scoringNumber: number, player: string, rounds: Da
 };
 
 const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCricketStats>, roundScore: [DartThrow, DartThrow, DartThrow], player: string, scoringNumbers: number[] = [], addEvent: (event: GameEvent) => void) => {
+  const currentRound = playerStats[player]?.roundsPlayed ?? 1;
+  const hitsByNumber: Record<number, { count: number; darts: number[] }> = {};
+
   roundScore.forEach((dartThrown, index) => {
     const hitNumber = getScoringNumberFromBed(dartThrown?.bed);
     if (isNaN(hitNumber)) return;
-    // FIXME: calculate current round
-    const currentRound = playerStats[player]?.roundsPlayed ?? 1;
     const currentPlayerScoringStatus = playerStats[player]?.scoringNumberStatus ?? {};
     const hitCountWithDart = isDoubleScore(dartThrown?.bed) ? 2 : isTripleScore(dartThrown?.bed) ? 3 : isMissScore(dartThrown?.bed) ? 0 : 1;
     if (Object.keys(currentPlayerScoringStatus).includes(`${hitNumber}`) && scoringNumbers.includes(hitNumber) && hitCountWithDart > 0) {
@@ -155,7 +156,9 @@ const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCri
             playerStats[pk].scoringTotal += partialMultipleScore;
             _scoreEventDescription += ` ${playerUtils.displayName(pk)} (+${partialMultipleScore})`;
           } else {
-            playerStats[pk].scoringTotal += (hitCountWithDart * hitNumber);
+            const fullScore = hitCountWithDart * hitNumber;
+            playerStats[pk].scoringTotal += fullScore;
+            _scoreEventDescription += ` ${playerUtils.displayName(pk)} (+${fullScore})`;
           }
         });
         if (playersKeysToIterate.length > 0) {
@@ -163,6 +166,7 @@ const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCri
             roundInfo: { player, round: currentRound, dart: index },
             eventName: 'Score',
             eventDescription: _scoreEventDescription,
+            sticky: true,
           });
         }
       }
@@ -173,14 +177,22 @@ const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCri
     } else {
       currentPlayerScoringStatus[hitNumber] = hitCountWithDart;
     }
-    if (scoringNumbers.includes(hitNumber)) {
-      // FIXME: we should condense these
-      addEvent({
-        roundInfo: { player, round: currentRound, dart: index },
-        eventName: 'Hit',
-        eventDescription: `${playerUtils.displayName(player)} hit scoring number [${hitNumber}] ${hitCountWithDart} time(s)`,
-      });
+    if (scoringNumbers.includes(hitNumber) && hitCountWithDart > 0) {
+      if (!hitsByNumber[hitNumber]) {
+        hitsByNumber[hitNumber] = { count: 0, darts: [] };
+      }
+      hitsByNumber[hitNumber].count += hitCountWithDart;
+      hitsByNumber[hitNumber].darts.push(index);
     }
+  });
+
+  Object.entries(hitsByNumber).forEach(([hitNumber, { count, darts }]) => {
+    addEvent({
+      roundInfo: { player, round: currentRound, dart: darts[0], darts },
+      eventName: 'Hit',
+      eventDescription: `${playerUtils.displayName(player)} hit scoring number [${hitNumber}] ${count} time(s)`,
+      sticky: true,
+    });
   });
 };
 
@@ -270,6 +282,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
       eventName: 'New Game',
       eventDescription: 'Cricket game created.',
       roundInfo: { round: 0, player: '_game_', dart: null },
+      sticky: true,
     }],
   });
 
@@ -397,6 +410,9 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
   };
 
   const playerEmoji = (player: string) => {
+    if (!playerStats[player]) {
+      return null;
+    }
     if (isWinner(player)) {
       return <>&#128081;</>;
     }
@@ -438,6 +454,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
   return (
     <>
       <GameLayout
+        eventBanner={<TickerGameEvents events={gameData.events} playerColors={playerColorMap} />}
         sidebar={
           <table
             className={`${classes.cricketTable} ${
@@ -538,7 +555,6 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
               })
             }
             playerColors={playerColorMap}
-            events={gameData.events}
             currentPlayer={currentPlayer}
             darts={darts}
             selectedDart={selectedDart}
