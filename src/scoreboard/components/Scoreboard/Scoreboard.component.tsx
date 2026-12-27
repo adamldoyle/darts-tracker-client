@@ -103,8 +103,9 @@ const createScoreEvent = (
   newScore: number,
   remaining: number,
   reaction?: GameEventReaction,
+  playerDisplayNames?: Record<string, string>,
 ): GameEvent => {
-  const name = playerUtils.displayName(player);
+  const name = playerDisplayNames?.[player] ?? playerUtils.displayName(player);
   const eventInfo = { roundInfo: { player, round: roundNum, dart: null }, sticky: true, reaction };
   const flavor = reaction?.label ? ` — ${reaction.label}` : '';
   if (newScore === -1) {
@@ -116,7 +117,7 @@ const createScoreEvent = (
   return { ...eventInfo, eventName: 'Score', eventDescription: `${name} ${newScore} --> ${remaining}${flavor}` };
 };
 
-const buildScoreboardEvents = (data: IGameData): GameEvent[] => {
+const buildScoreboardEvents = (data: IGameData, playerDisplayNames?: Record<string, string>): GameEvent[] => {
   const events: GameEvent[] = [];
   const runningRemaining: Record<string, number> = {};
   const runningTotal: Record<string, number> = {};
@@ -141,7 +142,7 @@ const buildScoreboardEvents = (data: IGameData): GameEvent[] => {
       runningScores[player].push(score);
 
       const reaction = getTurnReaction(runningScores[player], runningTotal[player], runningRemaining[player], turnDarts);
-      events.push(createScoreEvent(player, roundNum, score, runningRemaining[player], reaction));
+      events.push(createScoreEvent(player, roundNum, score, runningRemaining[player], reaction, playerDisplayNames));
     });
   });
 
@@ -299,6 +300,8 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
 
   const eloKFactor = useSelector(leagueSelectors.selectEloKFactor);
   const selectedLeague = useSelector(leagueSelectors.selectSelectedLeague);
+  const playerDisplayNames = useSelector(leagueSelectors.selectPlayerDisplayMap);
+  const getDisplayName = (player: string) => playerDisplayNames?.[player] ?? playerUtils.displayName(player);
   const { makeStale: makeGamesStale } = gameHooks.useMonitoredData();
 
   const [gameData, setGameData] = useState<IGameData | undefined>();
@@ -329,10 +332,10 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
       (async () => {
         const { game } = await API.get('leagues', `/leagues/${selectedLeague.leagueKey}/games/${gameId}`, {});
         setGameData(game.data);
-        setGameEvents(buildScoreboardEvents(game.data));
+        setGameEvents(buildScoreboardEvents(game.data, playerDisplayNames));
       })();
     }
-  }, [gameId, selectedLeague]);
+  }, [gameId, selectedLeague, playerDisplayNames]);
 
   if (!gameData) {
     return (
@@ -381,7 +384,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     remaining: number,
     reaction?: GameEventReaction,
   ) => {
-    const event = createScoreEvent(player, roundNum, newScore, remaining, reaction);
+    const event = createScoreEvent(player, roundNum, newScore, remaining, reaction, playerDisplayNames);
     if (reaction) {
       showReaction(reaction.image);
     }
@@ -628,7 +631,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     if (editScore) {
       return (
         <Typography>
-          Throw a replacement for {playerUtils.displayName(editScore.player)}'s dart {(editScore.dart ?? 0) + 1} in round{' '}
+          Throw a replacement for {getDisplayName(editScore.player)}'s dart {(editScore.dart ?? 0) + 1} in round{' '}
           {editScore.round + 1}
         </Typography>
       );
@@ -698,7 +701,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
                     onClick={() => toggleForfeit(player)}
                   >
                     {isActive ? '> ' : ''}
-                    {playerUtils.displayName(player)}
+                    {getDisplayName(player)}
                   </div>
                   <div className={classes.roundScores}>
                     <div className={classes.roundScoresList}>
@@ -762,7 +765,9 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
 
   return (
     <GameLayout
-      eventBanner={<TickerGameEvents events={gameEvents} playerColors={playerColors} />}
+      eventBanner={
+        <TickerGameEvents events={gameEvents} playerColors={playerColors} playerDisplayNames={playerDisplayNames} />
+      }
       sidebar={renderSidebar()}
       ticker={
         <GameTicker
@@ -770,6 +775,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
           rounds={rounds}
           renderPlayerRound={renderTickerScore}
           playerColors={playerColors}
+          playerDisplayNames={playerDisplayNames}
           currentPlayer={currentPlayer}
           darts={darts}
           selectedDart={selectedDart}
@@ -793,7 +799,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
               <h2>Rankings</h2>
               {sortedPlayers.map((sortedPlayer) => (
                 <h3 key={sortedPlayer.email}>
-                  {sortedPlayer.ranking}. {playerUtils.displayName(sortedPlayer.email)}{' '}
+                  {sortedPlayer.ranking}. {getDisplayName(sortedPlayer.email)}{' '}
                   {playerEmoji(sortedPlayer.email)} {displayElo(sortedPlayer.email, preGameElo, postGameEloData)}
                 </h3>
               ))}

@@ -49,6 +49,7 @@ const useStyles = makeStyles((theme) => ({
 export interface TickerGameEventsComponentProps {
   events: GameEvent[];
   playerColors?: Record<string, string>;
+  playerDisplayNames?: Record<string, string>;
 }
 
 const getEventId = (event: GameEvent) => {
@@ -57,13 +58,17 @@ const getEventId = (event: GameEvent) => {
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const renderHighlightedDescription = (description: string, playerColors?: Record<string, string>) => {
+const renderHighlightedDescription = (
+  description: string,
+  playerColors?: Record<string, string>,
+  playerDisplayNames?: Record<string, string>,
+) => {
   if (!playerColors) {
     return description;
   }
 
   const nameToColor = Object.entries(playerColors).reduce<Record<string, string>>((acc, [playerKey, color]) => {
-    const name = playerUtils.displayName(playerKey);
+    const name = playerDisplayNames?.[playerKey] ?? playerUtils.displayName(playerKey);
     if (name) {
       acc[name] = color;
     }
@@ -94,17 +99,19 @@ const renderHighlightedDescription = (description: string, playerColors?: Record
 const GameEventToastContent = ({
   event,
   playerColors,
+  playerDisplayNames,
 }: {
   event: GameEvent;
   playerColors?: Record<string, string>;
+  playerDisplayNames?: Record<string, string>;
 }) => {
   const classes = useStyles();
   const theme = useTheme();
   const actorColor = playerColors?.[event.roundInfo.player];
 
   const descriptionContent = useMemo(
-    () => renderHighlightedDescription(event.eventDescription, playerColors),
-    [event.eventDescription, playerColors],
+    () => renderHighlightedDescription(event.eventDescription, playerColors, playerDisplayNames),
+    [event.eventDescription, playerColors, playerDisplayNames],
   );
 
   return (
@@ -136,7 +143,7 @@ const GameEventToastContent = ({
   );
 };
 
-export const TickerGameEvents = ({ events, playerColors }: TickerGameEventsComponentProps) => {
+export const TickerGameEvents = ({ events, playerColors, playerDisplayNames }: TickerGameEventsComponentProps) => {
   const shownEventIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -145,7 +152,13 @@ export const TickerGameEvents = ({ events, playerColors }: TickerGameEventsCompo
       const eventId = getEventId(event);
       if (!shownEventIdsRef.current.has(eventId)) {
         shownEventIdsRef.current.add(eventId);
-        toast(<GameEventToastContent event={event} playerColors={playerColors} />, {
+        toast(
+          <GameEventToastContent
+            event={event}
+            playerColors={playerColors}
+            playerDisplayNames={playerDisplayNames}
+          />,
+          {
           toastId: eventId,
           containerId: GAME_EVENTS_CONTAINER_ID,
           transition: SlideAcross,
@@ -153,11 +166,12 @@ export const TickerGameEvents = ({ events, playerColors }: TickerGameEventsCompo
           hideProgressBar: true,
           closeButton: false,
           delay: queuedCount * 350,
-        });
+          },
+        );
         queuedCount++;
       }
     });
-  }, [events, playerColors]);
+  }, [events, playerColors, playerDisplayNames]);
 
   return (
     <ToastContainer

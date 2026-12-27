@@ -1,10 +1,11 @@
-import { FC } from 'react';
+import { CSSProperties, FC } from 'react';
 import { Select, SelectProps, FormControl, InputLabel, FormHelperText, MenuItem } from '@material-ui/core';
 import { useField } from 'formik';
 
 interface SelectFieldOption {
   value: any;
   label: string;
+  style?: CSSProperties;
 }
 
 export interface SelectFieldProps {
@@ -22,8 +23,8 @@ export const SelectField: FC<AllProps> = ({ label, field, options, ...selectFiel
     <FormControl fullWidth error={showError}>
       <InputLabel id={`${field}-select`}>{label}</InputLabel>
       <Select labelId={`${field}-select`} fullWidth error={showError} inputProps={fieldProps} {...selectFieldProps}>
-        {options.map(({ label, value }) => (
-          <MenuItem key={label} value={value}>
+        {options.map(({ label, value, style }) => (
+          <MenuItem key={value ?? label} value={value} style={style}>
             {label}
           </MenuItem>
         ))}

@@ -1,9 +1,9 @@
-import { FC } from 'react';
+import { FC, useMemo } from 'react';
 import { v4 as uuid } from 'uuid';
 import { API } from 'aws-amplify';
 import { useSelector } from 'react-redux';
 import { useHistory } from 'react-router-dom';
-import { Button, Grid, makeStyles } from '@material-ui/core';
+import { Box, Button, Chip, Grid, makeStyles } from '@material-ui/core';
 import { Formik, Form } from 'formik';
 import * as Yup from 'yup';
 import shuffle from 'lodash.shuffle';
@@ -12,7 +12,11 @@ import { useDelayedFormValidation } from 'form/hooks';
 import { selectors as leagueSelectors } from 'store/leagues/slice';
 import { GameMode, GameModeOptions, ICricketGameData, IGameData } from 'store/games/types';
 import { calculatePlayerStats } from 'store/games/helpers';
-import { hooks as gameHooks } from 'store/games/slice';
+import { hooks as gameHooks, selectors as gamesSelectors } from 'store/games/slice';
+import { DEFAULT_ELO } from 'store/games/elo';
+import { playerUtils } from 'shared/utils';
+import { formatNumber } from 'shared/utils/numbers';
+import { usePlayerColors } from 'scoreboard/hooks';
 
 const Schema = Yup.object({
   gameMode: Yup.string().oneOf(Object.values(GameMode)).default(GameMode.OHONE),
@@ -37,6 +41,18 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
   const history = useHistory();
 
   const selectedLeague = useSelector(leagueSelectors.selectSelectedLeague);
+  const playerDisplayNames = useSelector(leagueSelectors.selectPlayerDisplayMap);
+  const { finalElo } = useSelector(gamesSelectors.selectEloHistory);
+  const sortedMembers = useMemo(
+    () =>
+      [...(selectedLeague?.membership ?? [])].sort(
+        (a, b) => (finalElo?.[b.email] ?? DEFAULT_ELO) - (finalElo?.[a.email] ?? DEFAULT_ELO),
+      ),
+    [selectedLeague, finalElo],
+  );
+  const memberEmails = useMemo(() => sortedMembers.map((member) => member.email), [sortedMembers]);
+  const playerColors = usePlayerColors(memberEmails);
+  const getDisplayName = (email: string) => playerDisplayNames?.[email] ?? playerUtils.displayName(email);
   const { makeStale: makeGamesStale } = gameHooks.useMonitoredData();
   const { formikValidationProps, onSubmit: onFormSubmit } = useDelayedFormValidation<SchemaType>();
 
@@ -112,9 +128,30 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
               <SelectField
                 field="players"
                 label="Players"
-                options={
-                  selectedLeague?.membership.map((member) => ({ value: member.email, label: member.email })) ?? []
-                }
+                options={sortedMembers.map((member) => ({
+                  value: member.email,
+                  label: `${getDisplayName(member.email)} (${formatNumber(finalElo?.[member.email] ?? DEFAULT_ELO, 1)})`,
+                  style: {
+                    borderLeft: `4px solid ${playerColors[member.email] ?? '#808080'}`,
+                    paddingLeft: 12,
+                  },
+                }))}
+                renderValue={(selected) => (
+                  <Box display="flex" flexWrap="wrap" style={{ gap: 4 }}>
+                    {(selected as string[]).map((email) => (
+                      <Chip
+                        key={email}
+                        label={getDisplayName(email)}
+                        size="small"
+                        variant="outlined"
+                        style={{
+                          borderColor: playerColors[email] ?? '#808080',
+                          borderWidth: 2,
+                        }}
+                      />
+                    ))}
+                  </Box>
+                )}
                 multiple
                 className={classes.formField}
               />

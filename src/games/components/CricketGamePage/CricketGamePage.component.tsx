@@ -9,6 +9,8 @@ import {
   isTripleScore, MISSED_DART, GameBoard, GameLayout, GameTicker, TickerGameEvents,
 } from '../../../scoreboard/components';
 import { useHistory } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { selectors as leagueSelectors } from 'store/leagues/slice';
 import { playerUtils } from 'shared/utils';
 import { DartScore } from '../../../scoreboard/components/DartScore';
 import { getIsSameRound } from '../../../store/games/helpers';
@@ -66,7 +68,15 @@ const calculateNumberOfHits = (scoringNumber: number, player: string, rounds: Da
   return numberOfHits;
 };
 
-const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCricketStats>, roundScore: [DartThrow, DartThrow, DartThrow], player: string, scoringNumbers: number[] = [], addEvent: (event: GameEvent) => void) => {
+const iterateScoresForPlayerRoundScore = (
+  playerStats: Record<string, IPlayerCricketStats>,
+  roundScore: [DartThrow, DartThrow, DartThrow],
+  player: string,
+  scoringNumbers: number[] = [],
+  addEvent: (event: GameEvent) => void,
+  playerDisplayNames?: Record<string, string>,
+) => {
+  const getDisplayName = (p: string) => playerDisplayNames?.[p] ?? playerUtils.displayName(p);
   const currentRound = playerStats[player]?.roundsPlayed ?? 1;
   const hitsByNumber: Record<number, { count: number; darts: number[] }> = {};
 
@@ -79,16 +89,16 @@ const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCri
       const hitTotal = (currentPlayerScoringStatus[hitNumber] ?? 0) + hitCountWithDart;
       const playersKeysToIterate = Object.keys(playerStats).filter((pk) => (playerStats[pk].scoringNumberStatus?.[hitNumber] ?? 0) < 3 && pk !== player);
       if (hitTotal > 3) {
-        let _scoreEventDescription = `${playerUtils.displayName(player)} scores on`;
+        let _scoreEventDescription = `${getDisplayName(player)} scores on`;
         playersKeysToIterate.forEach((pk) => {
           if ((currentPlayerScoringStatus[hitNumber] ?? 0) < 3) {
             const partialMultipleScore = (((hitCountWithDart + (currentPlayerScoringStatus[hitNumber] ?? 0)) - 3) * hitNumber);
             playerStats[pk].scoringTotal += partialMultipleScore;
-            _scoreEventDescription += ` ${playerUtils.displayName(pk)} (+${partialMultipleScore})`;
+            _scoreEventDescription += ` ${getDisplayName(pk)} (+${partialMultipleScore})`;
           } else {
             const fullScore = hitCountWithDart * hitNumber;
             playerStats[pk].scoringTotal += fullScore;
-            _scoreEventDescription += ` ${playerUtils.displayName(pk)} (+${fullScore})`;
+            _scoreEventDescription += ` ${getDisplayName(pk)} (+${fullScore})`;
           }
         });
         if (playersKeysToIterate.length > 0) {
@@ -120,7 +130,7 @@ const iterateScoresForPlayerRoundScore = (playerStats: Record<string, IPlayerCri
     addEvent({
       roundInfo: { player, round: currentRound, dart: darts[0], darts },
       eventName: 'Hit',
-      eventDescription: `${playerUtils.displayName(player)} hit scoring number [${hitNumber}] ${count} time(s)`,
+      eventDescription: `${getDisplayName(player)} hit scoring number [${hitNumber}] ${count} time(s)`,
       sticky: true,
     });
   });
@@ -130,13 +140,20 @@ const buildCricketGameData = (config: {
   datePlayed: number;
   players: string[];
   scoringNumbers?: number[];
-}, rounds: DartRound[]): ICricketGameData => {
+}, rounds: DartRound[], playerDisplayNames?: Record<string, string>): ICricketGameData => {
   const gameEvents: GameEvent[] = [];
   const playerStats = rounds.reduce<Record<string, IPlayerCricketStats>>(
     (acc, round) => {
       Object.entries(round).forEach(([player, roundScore]) => {
         const playerStats = acc[player];
-        iterateScoresForPlayerRoundScore(acc, roundScore, player, config.scoringNumbers, (event) => gameEvents.push(event));
+        iterateScoresForPlayerRoundScore(
+          acc,
+          roundScore,
+          player,
+          config.scoringNumbers,
+          (event) => gameEvents.push(event),
+          playerDisplayNames,
+        );
         playerStats.roundsPlayed++;
       });
       return acc;
@@ -196,6 +213,8 @@ const CountUpScore = ({ score }: { score: number }) => {
 export const CricketGamePage: FC<CricketGamePageProps> = () => {
   const classes = useStyles();
   const history = useHistory();
+  const playerDisplayNames = useSelector(leagueSelectors.selectPlayerDisplayMap);
+  const getDisplayName = (player: string) => playerDisplayNames?.[player] ?? playerUtils.displayName(player);
 
   const pageState: Partial<ICricketGameData> = (history?.location?.state ?? {}) as ICricketGameData;
 
@@ -253,7 +272,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     if (!gameData?.config) return;
     const newRounds = [...rounds];
     newRounds[currentRound][currentPlayer] = [_newScore?.[0] ?? MISSED_DART, _newScore?.[1] ?? MISSED_DART, _newScore?.[2] ?? MISSED_DART];
-    const newGameData = buildCricketGameData(gameData?.config, newRounds);
+    const newGameData = buildCricketGameData(gameData?.config, newRounds, playerDisplayNames);
     setGameData(newGameData);
     clearDarts();
     setSaving(false);
@@ -269,7 +288,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
     const newTurn: DartRound[string] = [...newRounds[editScore.round][editScore.player]];
     newTurn[editScore.dart] = _newScore;
     newRounds[editScore.round] = { ...newRounds[editScore.round], [editScore.player]: newTurn };
-    setGameData(buildCricketGameData(gameData.config, newRounds));
+    setGameData(buildCricketGameData(gameData.config, newRounds, playerDisplayNames));
     setEditScore(null);
     setSaving(false);
   };
@@ -371,15 +390,21 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
   return (
     <>
       <GameLayout
-        eventBanner={<TickerGameEvents events={gameData.events} playerColors={playerColorMap} />}
+        eventBanner={
+          <TickerGameEvents
+            events={gameData.events}
+            playerColors={playerColorMap}
+            playerDisplayNames={playerDisplayNames}
+          />
+        }
         sidebar={
-          <table className={tableClassName} style={{ height: '100%' }}>
+          <table className={tableClassName} style={{ minHeight: '50%' }}>
             <thead>
             <tr>
               <td></td>
               {gameData?.config.players.map((player) => (
                 <td key={player} {...getColumnProps(player, isActive(player), true)}>
-                  {currentPlayer === player ? '> ' : ''}{playerUtils.displayName(player)}
+                  {currentPlayer === player ? '> ' : ''}{getDisplayName(player)}
                 </td>
               ))}
             </tr>
@@ -455,6 +480,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
               })
             }
             playerColors={playerColorMap}
+            playerDisplayNames={playerDisplayNames}
             currentPlayer={currentPlayer}
             darts={darts}
             selectedDart={selectedDart}
@@ -506,7 +532,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
           {Object.entries(gameData.playerStats).map(([player, stats]) => {
             return (
               <div>
-                <div><b>{playerUtils.displayName(player)}</b></div>
+                <div><b>{getDisplayName(player)}</b></div>
                 <div>
                   <p>Score: {stats.scoringTotal}</p>
                   <p>Rounds: {stats.roundsPlayed}</p>

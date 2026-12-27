@@ -6,7 +6,13 @@ jest.mock('aws-amplify', () => ({ API: { get: jest.fn(), put: jest.fn() } }));
 jest.mock('react-redux', () => ({ useSelector: (selector: (state: unknown) => unknown) => selector({}) }));
 jest.mock('store/leagues/slice', () => {
   const emails: string[] = [];
-  return { selectors: { selectLeaguePlayerEmails: () => emails } };
+  return {
+    selectors: {
+      selectLeaguePlayerEmails: () => emails,
+      selectPlayerColorMap: () => undefined,
+      selectPlayerDisplayMap: () => undefined,
+    },
+  };
 });
 jest.mock('store/games/slice', () => ({ selectors: {}, hooks: {} }));
 

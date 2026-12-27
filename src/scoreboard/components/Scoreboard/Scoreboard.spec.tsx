@@ -16,6 +16,8 @@ jest.mock('store/leagues/slice', () => {
       selectEloKFactor: () => 32,
       selectSelectedLeague: () => league,
       selectLeaguePlayerEmails: () => emails,
+      selectPlayerColorMap: () => undefined,
+      selectPlayerDisplayMap: () => undefined,
     },
   };
 });

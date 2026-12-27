@@ -59,6 +59,7 @@ export interface GameTickerProps {
   rounds: Record<string, unknown>[];
   renderPlayerRound: (player: string, roundIndex: number) => ReactNode;
   playerColors: Record<string, string>;
+  playerDisplayNames?: Record<string, string>;
   /** Score entry is hidden when there is no current player. */
   currentPlayer?: string;
   darts: DartThrow[];
@@ -78,6 +79,7 @@ export const GameTicker: FC<GameTickerProps> = ({
   rounds,
   renderPlayerRound,
   playerColors,
+  playerDisplayNames,
   currentPlayer,
   darts,
   selectedDart,
@@ -90,6 +92,7 @@ export const GameTicker: FC<GameTickerProps> = ({
 }) => {
   const classes = useStyles();
   const roundRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const getDisplayName = (player: string) => playerDisplayNames?.[player] ?? playerUtils.displayName(player);
 
   useEffect(() => {
     if (!highlightedRound) {
@@ -142,7 +145,7 @@ export const GameTicker: FC<GameTickerProps> = ({
                             }}
                             style={{ display: 'flex' }}
                           >
-                            <Tooltip title={`${playerUtils.displayName(player)} round # ${index + 1}`}>
+                            <Tooltip title={`${getDisplayName(player)} round # ${index + 1}`}>
                               <Box
                                 display="flex"
                                 className={`${classes.playerRound} ${isHighlighted ? classes.highlightedPlayerRound : ''}`}
@@ -170,7 +173,7 @@ export const GameTicker: FC<GameTickerProps> = ({
             {currentPlayer ? (
               <>
                 <Typography variant="h6" style={{ marginRight: 16 }}>
-                  Current player: {playerUtils.displayName(currentPlayer)}
+                  Current player: {getDisplayName(currentPlayer)}
                 </Typography>
                 <form onSubmit={onSubmit}>
                   <Box display="flex" flexDirection="row" justifyContent="flex-end" alignItems="center">
