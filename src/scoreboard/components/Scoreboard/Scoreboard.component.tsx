@@ -2,7 +2,17 @@ import { useState, useEffect, FC, FormEvent, ChangeEvent, useMemo } from 'react'
 import { useParams } from 'react-router-dom';
 import { API } from 'aws-amplify';
 import { useSelector } from 'react-redux';
-import { Badge, Box, CircularProgress, fade, makeStyles, Tooltip, Typography } from '@material-ui/core';
+import {
+  Badge,
+  Box,
+  Checkbox,
+  CircularProgress,
+  fade,
+  FormControlLabel,
+  makeStyles,
+  Tooltip,
+  Typography,
+} from '@material-ui/core';
 import { selectors as leagueSelectors } from 'store/leagues/slice';
 import { DartboardClickDetails, isDoubleScore, isTripleScore } from '../DartboardWrapper';
 import { DartScore } from '../DartScore';
@@ -299,6 +309,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const [saving, setSaving] = useState(false);
   const [editModeScores, setEditModeScores] = useState<IEditRounds | undefined>();
   const [responsePop, setResponsePop] = useState<string | undefined>();
+  const [doubleOut, setDoubleOut] = useState<boolean>(true);
 
   const players = gameData?.config.players ?? NO_PLAYERS;
   const playerColors = usePlayerColors(players);
@@ -394,7 +405,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     // An edit can reopen a player who had closed, leaving them behind the current round
     const roundNum = rounds.findIndex((round) => round[currentPlayer] === undefined);
     const turn = completeTurn(darts, remaining);
-    const newScore = scoreTurn(turn, remaining);
+    const newScore = scoreTurn(turn, remaining, doubleOut);
     const newRounds = [...rounds];
     newRounds[roundNum][currentPlayer] = newScore;
     const newDartRounds = rounds.map((_, i) => ({ ...gameData.dartRounds?.[i] }));
@@ -411,7 +422,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
 
   /** Returns false if the user backed out. */
   const saveEdit = async (editedRounds: IRounds, editedDartRounds?: DartRound[]) => {
-    const rescored = rescoreRounds(gameData.config, editedRounds, editedDartRounds);
+    const rescored = rescoreRounds(gameData.config, editedRounds, editedDartRounds, doubleOut);
     if (
       rescored.removedTurns > 0 &&
       !window.confirm(
@@ -639,6 +650,16 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const renderSidebar = () => (
     <>
       <div className={classes.turnInfo}>
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={doubleOut}
+              onChange={() => setDoubleOut(!doubleOut)}
+              color="primary"
+            />
+          }
+          label="Double Out"
+        />
         {renderTurnInfo()}
         {newGame && (
           <Typography variant="body2">

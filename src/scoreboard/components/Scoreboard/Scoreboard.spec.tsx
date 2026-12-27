@@ -202,4 +202,15 @@ describe('Scoreboard', () => {
     expect(await screen.findByText(/10 --> 291/)).toBeInTheDocument();
     expect(document.querySelector('img[src="shanghai.gif"]')).toBeInTheDocument();
   });
+
+  test('detects a non-double bust when editing a throw with double-out enabled', async () => {
+    await renderComponent([{ [ALICE]: 10, [BOB]: 10 }], 20, [
+      { [ALICE]: [dart('S10', 10), MISSED_DART, MISSED_DART], [BOB]: [dart('S10', 10), MISSED_DART, MISSED_DART] },
+    ]);
+    fireEvent.click(screen.getAllByText('S10')[0]);
+    throwDart('S20', 20);
+    await waitFor(() => expect(API.put).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(savedRounds()[0]).toEqual({ [ALICE]: -1, [BOB]: 10 });
+  });
 });

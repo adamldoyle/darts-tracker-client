@@ -8,7 +8,7 @@ import {
   IRounds,
   RoundInfo,
 } from './types';
-import { MISSED_DART } from '../../scoreboard/components/DartboardWrapper';
+import { isDoubleScore, MISSED_DART } from '../../scoreboard/components/DartboardWrapper';
 
 export const comparePlayerStats = (player1Stats: IPlayerGameStats, player2Stats: IPlayerGameStats): -1 | 0 | 1 => {
   if (player1Stats.forfeit) {
@@ -91,15 +91,22 @@ export const buildGameData = (config: IGameConfig, rounds: IRounds, dartRounds?:
 export const sumDarts = (darts: DartThrow[]): number => darts.reduce((acc, dart) => acc + (dart?.score ?? 0), 0);
 
 /** Round total for a turn, or -1 for a bust. Darts after the turn closes or busts don't count. */
-export const scoreTurn = (darts: DartThrow[], remaining: number): number => {
+export const scoreTurn = (darts: DartThrow[], remaining: number, doubleOut = false): number => {
   let total = 0;
+  let finishThrow: DartThrow | undefined;
   for (const dart of darts) {
     total += dart?.score ?? 0;
     if (total >= remaining) {
+      finishThrow = dart;
       break;
     }
   }
-  return total > remaining ? -1 : total;
+  const isTotalBust = total > remaining;
+  if (doubleOut) {
+    const isNonDoubleFinish = finishThrow && !isDoubleScore(finishThrow.bed) && total === remaining;
+    return (isTotalBust || isNonDoubleFinish) ? -1 : total;
+  }
+  return isTotalBust ? -1 : total;
 };
 
 /** Records darts left blank as misses, or as not thrown if the turn had already closed or bust. */
@@ -120,7 +127,7 @@ export const completeTurn = ([dart1, dart2, dart3]: DartRound[string], remaining
  * Replays a game after an edit, since changing one turn can turn later ones into (or out of) busts.
  * Turns after a player has closed are removed and counted in `removedTurns`.
  */
-export const rescoreRounds = (config: IGameConfig, rounds: IRounds, dartRounds: DartRound[] = []) => {
+export const rescoreRounds = (config: IGameConfig, rounds: IRounds, dartRounds: DartRound[] = [], doubleOut = false) => {
   const newRounds = rounds.map((round) => ({ ...round }));
   const newDartRounds = rounds.map((_, i) => ({ ...dartRounds[i] }));
   let removedTurns = 0;
@@ -140,7 +147,7 @@ export const rescoreRounds = (config: IGameConfig, rounds: IRounds, dartRounds: 
       }
       const darts = newDartRounds[i][player];
       if (darts) {
-        round[player] = scoreTurn(darts, remaining);
+        round[player] = scoreTurn(darts, remaining, doubleOut);
       } else if (round[player] > remaining) {
         round[player] = -1;
       }
