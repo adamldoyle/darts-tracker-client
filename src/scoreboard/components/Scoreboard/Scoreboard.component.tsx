@@ -2,11 +2,20 @@ import { useState, useEffect, FC, FormEvent, ChangeEvent, useMemo } from 'react'
 import { useParams } from 'react-router-dom';
 import { API } from 'aws-amplify';
 import { useSelector } from 'react-redux';
-import { Box, Button, CircularProgress, Tooltip, Typography } from '@material-ui/core';
+import { Badge, Box, CircularProgress, fade, makeStyles, Tooltip, Typography } from '@material-ui/core';
 import { selectors as leagueSelectors } from 'store/leagues/slice';
-import { DartboardWrapper, DartboardClickDetails, MISSED_DART } from '../DartboardWrapper';
+import { DartboardClickDetails, isDoubleScore, isTripleScore } from '../DartboardWrapper';
 import { DartScore } from '../DartScore';
-import { DartRound, GameEvent, IEditRounds, IGameData, IRounds, RoundInfo } from 'store/games/types';
+import {
+  DartRound,
+  DartThrow,
+  GameEvent,
+  GameEventReaction,
+  IEditRounds,
+  IGameData,
+  IRounds,
+  RoundInfo,
+} from 'store/games/types';
 import {
   buildGameData,
   comparePlayerStats,
@@ -21,7 +30,10 @@ import { playerUtils } from 'shared/utils';
 import { formatDivision, formatNumber } from 'shared/utils/numbers';
 import { hooks as gameHooks } from 'store/games/slice';
 import { DartsToClose } from '../DartsToClose';
+import { GameBoard } from '../GameBoard';
+import { GameLayout } from '../GameLayout';
 import { GameTicker } from '../GameTicker';
+import { TickerGameEvents } from '../TickerGameEvents';
 import { useDartThrows, usePlayerColors } from '../../hooks';
 import { IRootState } from 'store/types';
 import { DEFAULT_ELO, calculateGameElos } from 'store/games/elo';
@@ -32,8 +44,195 @@ import shanghai from '../../../images/shanghai.gif';
 export interface ScoreboardProps {}
 
 const NO_PLAYERS: string[] = [];
+// FIXME: should we fallback charts and displays to orignal color options?
+const DEFAULT_PLAYER_COLOR = '#808080';
+const ACTIVE_TINT_OPACITY = 0.25;
 
 const NOT_THROWN: DartboardClickDetails = { bed: '–', ring: '', score: 0 };
+
+const standardDeviation = (arr: number[], average: number) => {
+  if (arr.length === 0) {
+    return 0;
+  }
+  const variance = arr.reduce((acc, score) => acc + (score - average) ** 2, 0) / arr.length;
+  return Math.sqrt(variance);
+};
+
+const getTurnReaction = (
+  playerScores: number[],
+  total: number,
+  remaining: number,
+  throws?: DartThrow[],
+): GameEventReaction | undefined => {
+  const throwSegments = throws?.map((t) => t?.bed ?? '');
+  const throwValues = throws?.map((t) => t?.score ?? 0);
+  if ((throws?.length ?? 0) > 0) {
+    // FIXME: Reactions are words, so they work for now
+    if (throwValues?.includes(20) && throwValues?.includes(5) && throwValues?.includes(1)) {
+      return { image: bagOfDicks, label: '' };
+    }
+    const lowestValue = [...(throwValues ?? [])].sort((a, b) => a - b)[0];
+    const hasDoubleTriple = !!throwSegments?.find(isDoubleScore) && !!throwSegments?.find(isTripleScore)
+    if (hasDoubleTriple && lowestValue && throwValues?.includes(lowestValue * 2) && throwValues?.includes(lowestValue * 3)) {
+      return { image: shanghai, label: '' };
+    }
+  }
+
+  const average = formatDivision(total, playerScores.length, 1);
+  const stdDev = standardDeviation(playerScores, average);
+  const scoresRev = [...playerScores].reverse();
+  if (stdDev > 40 && scoresRev[0] < scoresRev[1] && remaining > CLOSE_BREAKPOINT) {
+    return { image: lawOfAverages, label: '' };
+  }
+  return undefined;
+};
+
+const createScoreEvent = (
+  player: string,
+  roundNum: number,
+  newScore: number,
+  remaining: number,
+  reaction?: GameEventReaction,
+): GameEvent => {
+  const name = playerUtils.displayName(player);
+  const eventInfo = { roundInfo: { player, round: roundNum, dart: null }, sticky: true, reaction };
+  const flavor = reaction?.label ? ` — ${reaction.label}` : '';
+  if (newScore === -1) {
+    return { ...eventInfo, eventName: 'Bust', eventDescription: `${name} stays at ${remaining}${flavor}` };
+  }
+  if (remaining === 0) {
+    return { ...eventInfo, eventName: 'Finished', eventDescription: `${name} closed with ${newScore}${flavor}` };
+  }
+  return { ...eventInfo, eventName: 'Score', eventDescription: `${name} ${newScore} --> ${remaining}${flavor}` };
+};
+
+const buildScoreboardEvents = (data: IGameData): GameEvent[] => {
+  const events: GameEvent[] = [];
+  const runningRemaining: Record<string, number> = {};
+  const runningTotal: Record<string, number> = {};
+  const runningScores: Record<string, number[]> = {};
+
+  data.config.players.forEach((player) => {
+    runningRemaining[player] = data.config.goal;
+    runningTotal[player] = 0;
+    runningScores[player] = [];
+  });
+
+  data.rounds.forEach((round, roundNum) => {
+    data.config.players.forEach((player) => {
+      const score = round[player];
+      if (score === undefined) {
+        return;
+      }
+      const turnDarts = data.dartRounds?.[roundNum]?.[player];
+      const validScore = score === -1 ? 0 : score;
+      runningTotal[player] += validScore;
+      runningRemaining[player] -= validScore;
+      runningScores[player].push(score);
+
+      const reaction = getTurnReaction(runningScores[player], runningTotal[player], runningRemaining[player], turnDarts);
+      events.push(createScoreEvent(player, roundNum, score, runningRemaining[player], reaction));
+    });
+  });
+
+  return events;
+};
+
+const useStyles = makeStyles((theme) => ({
+  // Contributes no width of its own, so changing text can't resize the sidebar
+  turnInfo: {
+    width: 0,
+    minWidth: '100%',
+    boxSizing: 'border-box',
+    padding: theme.spacing(1),
+  },
+  playerTable: {
+    width: '100%',
+    borderCollapse: 'separate',
+    borderSpacing: theme.spacing(0, 1),
+    '& td': {
+      padding: theme.spacing(1),
+      verticalAlign: 'middle',
+    },
+  },
+  playerRow: {
+    backgroundColor: '#222222',
+    transition: 'background-color 200ms ease, box-shadow 200ms ease',
+  },
+  // Takes up any spare width, leaving the score and stats columns sized to their content
+  historyCell: {
+    width: '100%',
+    borderLeft: '4px solid transparent',
+  },
+  scoreCell: {
+    textAlign: 'right',
+  },
+  bigScore: {
+    display: 'inline-block',
+    fontFamily: 'monospace',
+    fontSize: '2.75rem',
+    fontWeight: 700,
+    lineHeight: 1,
+    textAlign: 'right',
+  },
+  playerHeader: {
+    fontWeight: 700,
+    fontSize: '1.1rem',
+    marginBottom: theme.spacing(0.5),
+  },
+  // Fits three lines of scores and scrolls beyond that. The list is positioned so its content can't stretch the column.
+  roundScores: {
+    position: 'relative',
+    height: 80,
+    minWidth: 150,
+  },
+  roundScoresList: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    overflowY: 'auto',
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignContent: 'flex-start',
+    gap: theme.spacing(0.5),
+  },
+  roundScoreChip: {
+    padding: theme.spacing(0.25, 0.75),
+    backgroundColor: '#171717',
+    border: `1px solid ${theme.palette.grey[800]}`,
+    borderRadius: theme.shape.borderRadius,
+    fontFamily: 'monospace',
+    fontSize: '0.85rem',
+    cursor: 'pointer',
+    transition: 'background-color 150ms ease, border-color 150ms ease',
+    '&:hover': {
+      borderColor: theme.palette.grey[500],
+    },
+  },
+  statsCell: {
+    borderLeft: `1px solid ${theme.palette.grey[800]}`,
+    whiteSpace: 'nowrap',
+  },
+  stat: {
+    display: 'flex',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  },
+  statLabel: {
+    fontSize: '0.65rem',
+    color: theme.palette.grey[400],
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    marginRight: theme.spacing(0.5),
+  },
+  statValue: {
+    fontFamily: 'monospace',
+    fontSize: '0.9rem',
+    fontWeight: 700,
+  },
+}));
 
 export const saveGame = async (leagueKey: string | undefined, gameId: string, gameData: IGameData) => {
   if (!leagueKey) {
@@ -80,6 +279,7 @@ const displayElo = (
 };
 
 export const Scoreboard: FC<ScoreboardProps> = () => {
+  const classes = useStyles();
   const params = useParams<{ gameId: string }>();
   const gameId = params.gameId;
 
@@ -100,7 +300,8 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const [editModeScores, setEditModeScores] = useState<IEditRounds | undefined>();
   const [responsePop, setResponsePop] = useState<string | undefined>();
 
-  const playerColors = usePlayerColors(gameData?.config.players ?? NO_PLAYERS);
+  const players = gameData?.config.players ?? NO_PLAYERS;
+  const playerColors = usePlayerColors(players);
 
   const postGameEloData = useMemo(() => {
     if (!gameData) {
@@ -117,6 +318,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
       (async () => {
         const { game } = await API.get('leagues', `/leagues/${selectedLeague.leagueKey}/games/${gameId}`, {});
         setGameData(game.data);
+        setGameEvents(buildScoreboardEvents(game.data));
       })();
     }
   }, [gameId, selectedLeague]);
@@ -156,44 +358,21 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     setResponsePop(undefined);
   };
 
-  const scoreReaction = (player: string, _throws?: number[]) => {
-    const standardDeviation = (arr: number[], average: number) => {
-      const variance = arr.reduce((acc, score) => acc + (score - average) ** 2) / arr.length;
-      return Math.sqrt(variance);
-    };
-    const playerScores = rounds.map((round) => {
-      return round[currentPlayer];
-    });
-    const average = formatDivision(playerStats[player].total, playerStats[player].roundsPlayed, 1);
-    const stdDev = standardDeviation(playerScores, average);
-
-    const scoresRev = [...playerScores].reverse();
-    const scoreLeft = playerStats[player].remaining;
-    // Determine a reaction
-    if (stdDev > 40 && scoresRev[0] < scoresRev[1] && scoreLeft > CLOSE_BREAKPOINT) {
-      showReaction(lawOfAverages);
-    }
-    if ((_throws?.length ?? 0) > 0) {
-      if (_throws?.includes(20) && _throws?.includes(5) && _throws?.includes(1)) {
-        showReaction(bagOfDicks);
-      }
-      const lowestValue = _throws?.sort()?.[0];
-      if (lowestValue && _throws?.includes(lowestValue * 2) && _throws?.includes(lowestValue * 3)) {
-        showReaction(shanghai);
-      }
-    }
+  const getScoreReaction = (player: string, _throws?: DartThrow[]): GameEventReaction | undefined => {
+    const playerScores = rounds.map((round) => round[player]).filter((score) => score !== undefined);
+    return getTurnReaction(playerScores, playerStats[player].total, playerStats[player].remaining, _throws);
   };
 
-  const addScoreEvent = (player: string, roundNum: number, newScore: number, remaining: number) => {
-    const name = playerUtils.displayName(player);
-    const roundInfo = { player, round: roundNum, dart: null };
-    let event: GameEvent;
-    if (newScore === -1) {
-      event = { roundInfo, eventName: 'Bust', eventDescription: `${name} stays at ${remaining}` };
-    } else if (remaining === 0) {
-      event = { roundInfo, eventName: 'Finished', eventDescription: `${name} closed with ${newScore}` };
-    } else {
-      event = { roundInfo, eventName: 'Score', eventDescription: `${name} scored ${newScore}, ${remaining} remaining` };
+  const addScoreEvent = (
+    player: string,
+    roundNum: number,
+    newScore: number,
+    remaining: number,
+    reaction?: GameEventReaction,
+  ) => {
+    const event = createScoreEvent(player, roundNum, newScore, remaining, reaction);
+    if (reaction) {
+      showReaction(reaction.image);
     }
     setGameEvents((prevEvents) => [...prevEvents, event]);
   };
@@ -220,12 +399,12 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     newRounds[roundNum][currentPlayer] = newScore;
     const newDartRounds = rounds.map((_, i) => ({ ...gameData.dartRounds?.[i] }));
     newDartRounds[roundNum][currentPlayer] = turn;
-    scoreReaction(
+    const reaction = getScoreReaction(
       currentPlayer,
-      turn.flatMap((dart) => (dart ? [dart.score] : [])),
+      turn,
     );
     const newGameData = buildGameData(gameData.config, newRounds, newDartRounds);
-    addScoreEvent(currentPlayer, roundNum, newScore, newGameData.playerStats[currentPlayer].remaining);
+    addScoreEvent(currentPlayer, roundNum, newScore, newGameData.playerStats[currentPlayer].remaining, reaction);
     clearDarts();
     await persistGame(newGameData);
   };
@@ -291,7 +470,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     // Totals with darts behind them are corrected by editing the darts
     if (editModeScores && rounds[roundNum]?.[player] !== undefined && !gameData.dartRounds?.[roundNum]?.[player]) {
       const roundScore = editModeScores[roundNum]?.[player];
-      return <input value={roundScore} onChange={onEditScoreChange(roundNum, player)} />;
+      return <input value={roundScore} onChange={onEditScoreChange(roundNum, player)} style={{ width: '4em' }} />;
     } else {
       return renderRoundScore(roundNum, player);
     }
@@ -379,13 +558,13 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
 
   const playerEmoji = (player: string) => {
     if (isQuitter(player)) {
-      return <>&#128037;</>;
+      return <Tooltip title="Forfeitted, like a quitter"><span>&#128037;</span></Tooltip>;
     } else if (isWinner(player)) {
-      return <>&#128081;</>;
+      return <Tooltip title="Winner"><span>&#128081;</span></Tooltip>;
     } else if (isLeader(player)) {
-      return <>&#11088;</>;
+      return <Tooltip title="Highest scoring average."><span>&#11088;</span></Tooltip>;
     } else if (isLoser(player)) {
-      return <>&#128169;</>;
+      return <Tooltip title="Lowest scoring average"><span>&#128169;</span></Tooltip>;
     }
     return null;
   };
@@ -420,160 +599,194 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     });
   };
 
-  const renderDartboard = () => (
-    <div style={{ marginTop: 20 }}>
-      {editScore && (
+  const handleRoundScoreClick = (player: string, roundNum: number) => {
+    if (editModeScores || saving) {
+      return;
+    }
+    if (!gameData.dartRounds?.[roundNum]?.[player]) {
+      openEditMode();
+      return;
+    }
+    clearSelectedDart();
+    const isSameRound = editScore?.player === player && editScore?.round === roundNum;
+    setEditScore(isSameRound ? null : { player, round: roundNum, dart: 0 });
+  };
+
+  // FIXME: move this to a pop out next to the current player
+  const renderTurnInfo = () => {
+    if (editScore) {
+      return (
         <Typography>
           Throw a replacement for {playerUtils.displayName(editScore.player)}'s dart {(editScore.dart ?? 0) + 1} in round{' '}
           {editScore.round + 1}
         </Typography>
-      )}
-      <DartboardWrapper size={(window.innerHeight * (80/100))} onClick={handleDartboardClick} />
-      <Button variant="outlined" onClick={() => handleDartboardClick(MISSED_DART)}>
-        Miss
-      </Button>
-    </div>
+      );
+    }
+    if (gameOver) {
+      return null;
+    }
+    const { remaining } = playerStats[currentPlayer];
+    return (
+      <>
+        <Typography variant="h6">This turn: {turnTotal > remaining ? 'Bust!' : turnTotal}</Typography>
+        <Typography>
+          Remaining: {remaining} <DartsToClose remaining={remaining} />
+        </Typography>
+      </>
+    );
+  };
+
+  const renderSidebar = () => (
+    <>
+      <div className={classes.turnInfo}>
+        {renderTurnInfo()}
+        {newGame && (
+          <Typography variant="body2">
+            Click player name to toggle their forfeit status prior to game beginning.
+          </Typography>
+        )}
+      </div>
+      <table className={classes.playerTable}>
+        <tbody>
+          {gameConfig.players.map((player) => {
+            const color = playerColors[player] ?? DEFAULT_PLAYER_COLOR;
+            const isActive = !gameOver && player === currentPlayer;
+            const stats = playerStats[player];
+            const playerRoundIndices = rounds
+              .map((round, idx) => (round[player] !== undefined ? idx : -1))
+              .filter((idx) => idx !== -1)
+              .reverse();
+
+            return (
+              <tr
+                key={player}
+                className={classes.playerRow}
+                style={{
+                  backgroundColor: isActive ? fade(color, ACTIVE_TINT_OPACITY) : undefined,
+                  boxShadow: isActive ? `0 0 0 1px ${fade(color, 0.6)}, 0 4px 12px rgba(0, 0, 0, 0.5)` : undefined,
+                }}
+              >
+                <td className={classes.historyCell} style={{ borderLeftColor: color }}>
+                  <div
+                    className={classes.playerHeader}
+                    style={{
+                      cursor: newGame ? 'pointer' : undefined,
+                      textDecoration: gameConfig.forfeits?.includes(player) ? 'line-through' : undefined,
+                      color,
+                    }}
+                    onClick={() => toggleForfeit(player)}
+                  >
+                    {isActive ? '> ' : ''}
+                    {playerUtils.displayName(player)}
+                  </div>
+                  <div className={classes.roundScores}>
+                    <div className={classes.roundScoresList}>
+                      {playerRoundIndices.map((roundNum) => {
+                        const isSelectedRound = editScore?.player === player && editScore?.round === roundNum;
+                        return (
+                          <span
+                            key={roundNum}
+                            className={classes.roundScoreChip}
+                            onClick={() => handleRoundScoreClick(player, roundNum)}
+                            style={
+                              isSelectedRound
+                                ? { borderColor: color, backgroundColor: fade(color, 0.25) }
+                                : undefined
+                            }
+                          >
+                            {renderScore(roundNum, player)}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </td>
+                <td className={classes.scoreCell}>
+                  <Badge badgeContent={playerEmoji(player)}>
+                    {/* Sized for the starting score, so the column stays put as scores lose digits */}
+                    <span className={classes.bigScore} style={{ minWidth: `${`${gameConfig.goal}`.length}ch` }}>
+                      {stats.remaining}
+                    </span>
+                  </Badge>
+                </td>
+                <td className={classes.statsCell}>
+                  <div className={classes.stat}>
+                    <span className={classes.statLabel}>AVG</span>
+                    <span className={classes.statValue}>
+                      {stats.roundsPlayed ? formatDivision(stats.total, stats.roundsPlayed, 1) : '–'}
+                    </span>
+                  </div>
+                  <div className={classes.stat}>
+                    <span className={classes.statLabel}>ELO</span>
+                    <span className={classes.statValue}>{formatNumber(preGameElo?.[player] ?? DEFAULT_ELO, 1)}</span>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <Box padding={1}>
+        {(editModeScores || hasUntrackedTurns) && (
+          <input
+            type="button"
+            onClick={() => (editModeScores ? toggleEditMode() : openEditMode())}
+            value={editModeScores ? 'Save changes' : 'Oops'}
+          />
+        )}
+        {editModeScores && <input type="button" onClick={() => toggleEditMode(true)} value="Cancel" />}
+      </Box>
+    </>
   );
 
   return (
-    <>
-      <div
-        style={{
-          display: 'flex',
-          gap: 20,
-          marginTop: 20,
-          flexWrap: 'wrap',
-          alignContent: 'flex-start',
-          minHeight: '100vh',
-        }}
-      >
-        <div style={{ flex: '1 0 min-content', overflowX: 'scroll', maxWidth: '100%' }}>
-          <h2 style={{ textAlign: 'center' }}>Scores</h2>
-          {newGame && <>Click player name to toggle their forfeit status prior to game beginning.</>}
-          <table style={{ borderWidth: 1, borderStyle: 'solid', width: '100%' }}>
-            <thead>
-              <tr>
-                <td></td>
-                {gameConfig.players.map((player) => (
-                  <td key={player} style={{ fontWeight: 'bold' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        textDecoration: gameData.config.forfeits?.includes(player) ? 'line-through' : undefined,
-                      }}
-                      onClick={() => toggleForfeit(player)}
-                    >
-                      {playerUtils.displayName(player)} {playerEmoji(player)}
-                    </div>
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td></td>
-                {gameConfig.players.map((player) => (
-                  <td key={player} style={{ fontWeight: 'bold', fontSize: '.8em' }}>
-                    {formatNumber(preGameElo?.[player] ?? DEFAULT_ELO, 1)}
-                  </td>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rounds.map((round, roundNum) => (
-                <tr key={roundNum}>
-                  <td style={{ fontWeight: 'bold' }}>{roundNum + 1}</td>
-                  {gameConfig.players.map((player) => (
-                    <td key={player}>{renderScore(roundNum, player)}</td>
-                  ))}
-                </tr>
+    <GameLayout
+      eventBanner={<TickerGameEvents events={gameEvents} playerColors={playerColors} />}
+      sidebar={renderSidebar()}
+      ticker={
+        <GameTicker
+          title={`${gameConfig.goal}`}
+          rounds={rounds}
+          renderPlayerRound={renderTickerScore}
+          playerColors={playerColors}
+          currentPlayer={currentPlayer}
+          darts={darts}
+          selectedDart={selectedDart}
+          onSelectDart={(index) => {
+            setEditScore(null);
+            toggleSelectedDart(index);
+          }}
+          onSubmit={addScore}
+          disabled={saving || !!editScore || !!editModeScores}
+          submitDisabled={!darts[0]}
+          highlightedRound={editScore ? { player: editScore.player, round: editScore.round } : null}
+        />
+      }
+    >
+      {(boardSize) => (
+        <>
+          {!gameOver || editScore ? (
+            <GameBoard size={boardSize} onThrow={handleDartboardClick} editing={!!editScore} />
+          ) : (
+            <Box maxHeight="100%" padding={2} style={{ overflowY: 'auto' }}>
+              <h2>Rankings</h2>
+              {sortedPlayers.map((sortedPlayer) => (
+                <h3 key={sortedPlayer.email}>
+                  {sortedPlayer.ranking}. {playerUtils.displayName(sortedPlayer.email)}{' '}
+                  {playerEmoji(sortedPlayer.email)} {displayElo(sortedPlayer.email, preGameElo, postGameEloData)}
+                </h3>
               ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td style={{ fontWeight: 'bold' }}>Remaining</td>
-                {gameConfig.players.map((player) => (
-                  <td key={player} style={{ fontWeight: 'bold' }}>
-                    {playerStats[player].remaining}
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td style={{ fontWeight: 'bold' }}>Average</td>
-                {gameConfig.players.map((player) => (
-                  <td key={player}>
-                    {playerStats[player].roundsPlayed
-                      ? formatDivision(playerStats[player].total, playerStats[player].roundsPlayed, 1)
-                      : ''}
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td style={{ fontWeight: 'bold' }}>Ranking</td>
-                {gameConfig.players.map((player) => (
-                  <td key={player} style={{ fontWeight: 'bold' }}>
-                    {playerStats[player].ranking}
-                  </td>
-                ))}
-              </tr>
-            </tfoot>
-          </table>
-          <div style={{ marginTop: 5 }}>
-            {(editModeScores || hasUntrackedTurns) && (
-              <input
-                type="button"
-                onClick={() => (editModeScores ? toggleEditMode() : openEditMode())}
-                value={editModeScores ? 'Save changes' : 'Oops'}
-              />
-            )}
-            {editModeScores && <input type="button" onClick={() => toggleEditMode(true)} value="Cancel" />}
-          </div>
-          <div style={{ display: 'flex', marginTop: 5, justifyContent: 'end' }}>
-            {responsePop && <img src={responsePop} alt="Score reaction" width="50%" />}
-          </div>
-        </div>
-        {!gameOver && (
-          <div style={{ flex: '1 0 auto' }}>
-            <h2>Current player</h2>
-            <h3>Name: {playerUtils.displayName(currentPlayer ?? '')}</h3>
-            <h3>Current round: {currentRound + 1}</h3>
-            <h3>
-              Remaining: {playerStats[currentPlayer].remaining}{' '}
-              <DartsToClose remaining={playerStats[currentPlayer].remaining} />
-            </h3>
-            <h3>This turn: {turnTotal > playerStats[currentPlayer].remaining ? 'Bust!' : turnTotal}</h3>
-            {renderDartboard()}
-          </div>
-        )}
-        {gameOver && (
-          <div style={{ flex: '1 0 auto' }}>
-            <h2>Rankings</h2>
-            {sortedPlayers.map((sortedPlayer) => (
-              <h3 key={sortedPlayer.email}>
-                {sortedPlayer.ranking}. {playerUtils.displayName(sortedPlayer.email)} {playerEmoji(sortedPlayer.email)}{' '}
-                {displayElo(sortedPlayer.email, preGameElo, postGameEloData)}
-              </h3>
-            ))}
-            {editScore && renderDartboard()}
-          </div>
-        )}
-      </div>
-      <GameTicker
-        title={`${gameConfig.goal}`}
-        rounds={rounds}
-        renderPlayerRound={renderTickerScore}
-        playerColors={playerColors}
-        events={gameEvents}
-        currentPlayer={currentPlayer}
-        darts={darts}
-        selectedDart={selectedDart}
-        onSelectDart={(index) => {
-          setEditScore(null);
-          toggleSelectedDart(index);
-        }}
-        onSubmit={addScore}
-        disabled={saving || !!editScore || !!editModeScores}
-        submitDisabled={!darts[0]}
-      />
-    </>
+            </Box>
+          )}
+          {responsePop && (
+            <img
+              src={responsePop}
+              alt="Score reaction"
+              style={{ position: 'absolute', width: '50%', maxHeight: '100%', objectFit: 'contain', pointerEvents: 'none' }}
+            />
+          )}
+        </>
+      )}
+    </GameLayout>
   );
 };

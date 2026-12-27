@@ -5,4 +5,5 @@ export * from './DartScore';
 export * from './TickerGameEvents';
 export * from './GameTicker';
 export * from './GameLayout';
+export * from './GameBoard';
 export {};

@@ -76,11 +76,17 @@ export interface RoundInfo {
   darts?: number[];
 }
 
+export interface GameEventReaction {
+  image: string;
+  label: string;
+}
+
 export interface GameEvent {
   roundInfo: RoundInfo;
   eventName: string;
   eventDescription: string;
   sticky?: boolean;
+  reaction?: GameEventReaction;
 }
 
 export interface ICricketGameData {

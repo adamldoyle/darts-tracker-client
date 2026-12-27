@@ -46,7 +46,7 @@ describe('Scoreboard', () => {
         </Route>
       </MemoryRouter>,
     );
-    await screen.findByText('Scores');
+    await screen.findAllByText('AVG');
   };
 
   const throwDart = (bed: string, score: number) => {
@@ -88,7 +88,7 @@ describe('Scoreboard', () => {
   test('requires a dart before saving', async () => {
     await renderComponent();
     expect(screen.getByText('Save score').closest('button')).toBeDisabled();
-    fireEvent.click(screen.getByText('Miss'));
+    fireEvent.click(screen.getByText('MISS'));
     await save();
     expect(savedRounds()).toEqual([{ [ALICE]: 0 }]);
   });
@@ -169,5 +169,37 @@ describe('Scoreboard', () => {
     await act(async () => undefined);
     expect(savedRounds()).toEqual([{ [ALICE]: 41 }]);
     expect(savedDartRounds()).toBeUndefined();
+  });
+
+  test('clicking a previous round score in the sidebar highlights it for editing', async () => {
+    await renderComponent([{ [ALICE]: 30, [BOB]: 10 }], 100, [
+      { [ALICE]: [dart('S18', 18), dart('S12', 12), MISSED_DART], [BOB]: [dart('S10', 10), MISSED_DART, MISSED_DART] },
+    ]);
+    fireEvent.click(screen.getAllByText('30')[0]);
+    expect(screen.getByText("Throw a replacement for alice's dart 1 in round 1")).toBeInTheDocument();
+    throwDart('S2', 2);
+    await waitFor(() => expect(API.put).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(savedRounds()).toEqual([{ [ALICE]: 14, [BOB]: 10 }, {}]);
+  });
+
+  test('attaches reaction graphic to score events', async () => {
+    await renderComponent([{}], 301);
+    throwDart('S5', 5);
+    throwDart('D5', 10);
+    throwDart('T5', 15);
+    await save();
+    expect(await screen.findByText(/30 --> 271/)).toBeInTheDocument();
+    const images = document.querySelectorAll('img[src="shanghai.gif"]');
+    expect(images.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('replays past round events when loading a game', async () => {
+    await renderComponent([{ [ALICE]: 30, [BOB]: 10 }], 301, [
+      { [ALICE]: [dart('S5', 5), dart('D5', 10), dart('T5', 15)], [BOB]: [dart('S10', 10), MISSED_DART, MISSED_DART] },
+    ]);
+    expect(await screen.findByText(/30 --> 271/)).toBeInTheDocument();
+    expect(await screen.findByText(/10 --> 291/)).toBeInTheDocument();
+    expect(document.querySelector('img[src="shanghai.gif"]')).toBeInTheDocument();
   });
 });

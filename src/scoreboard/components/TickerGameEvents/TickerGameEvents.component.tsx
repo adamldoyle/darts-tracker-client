@@ -39,6 +39,11 @@ const useStyles = makeStyles((theme) => ({
     whiteSpace: 'nowrap',
     color: theme.palette.primary.contrastText,
   },
+  reactionThumb: {
+    height: 36,
+    width: 'auto',
+    flexShrink: 0,
+  },
 }));
 
 export interface TickerGameEventsComponentProps {
@@ -120,6 +125,13 @@ const GameEventToastContent = ({
       <Typography variant="body2" className={classes.description}>
         {descriptionContent}
       </Typography>
+      {event.reaction && (
+        <img
+          src={event.reaction.image}
+          alt={event.reaction.label}
+          className={classes.reactionThumb}
+        />
+      )}
     </Box>
   );
 };

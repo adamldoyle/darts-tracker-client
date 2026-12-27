@@ -1,71 +1,22 @@
 import { FC, FormEvent, useEffect, useState } from 'react';
-import { Box, Drawer, Typography, IconButton, Tooltip, fade, makeStyles, useTheme, Badge } from '@material-ui/core';
+import { Box, Drawer, Typography, IconButton, Tooltip, makeStyles, Badge } from '@material-ui/core';
 import { DartRound, DartThrow, GameEvent, ICricketGameData, IPlayerCricketStats, RoundInfo } from 'store/games/types';
 import { RadioButtonChecked, RadioButtonUnchecked, Close } from '@material-ui/icons';
 import {
   DartboardClickDetails,
-  DartboardWrapper,
   getScoringNumberFromBed,
   isDoubleScore, isMissScore,
-  isTripleScore, MISSED_DART, GameLayout, GameTicker, TickerGameEvents,
+  isTripleScore, MISSED_DART, GameBoard, GameLayout, GameTicker, TickerGameEvents,
 } from '../../../scoreboard/components';
 import { useHistory } from 'react-router-dom';
 import { playerUtils } from 'shared/utils';
 import { DartScore } from '../../../scoreboard/components/DartScore';
 import { getIsSameRound } from '../../../store/games/helpers';
-import { useDartThrows, usePlayerColors } from '../../../scoreboard/hooks';
+import { useDartThrows, usePlayerColors, useScoreTable } from '../../../scoreboard/hooks';
 
 const useStyles = makeStyles((theme) => ({
   formField: {
     maxWidth: 400,
-  },
-  cricketTable: {
-    width: '100%',
-    height: '100%',
-    borderCollapse: 'collapse',
-    '& tr td:nth-child(even)': {
-      backgroundColor: '#2b2b2b',
-    },
-    '& tr td': {
-      padding: '8px',
-      transition: 'background-color 200ms ease, box-shadow 200ms ease',
-    },
-    // The default icon colors are meant for light backgrounds
-    '& .MuiSvgIcon-colorDisabled': {
-      color: theme.palette.grey[700],
-    },
-    '& .MuiSvgIcon-colorPrimary': {
-      color: theme.palette.primary.light,
-    },
-  },
-  activePlayerColumn: {
-    position: 'relative',
-    zIndex: 1,
-    '$cricketTable tr &': {
-      paddingLeft: theme.spacing(3),
-      paddingRight: theme.spacing(3),
-    },
-    // Lighter than the other columns' icons to stand out from the player color tint
-    '$cricketTable & .MuiSvgIcon-colorDisabled': {
-      color: 'rgba(255, 255, 255, 0.5)',
-    },
-    '$cricketTable & .MuiSvgIcon-colorPrimary': {
-      color: '#c5cae9',
-    },
-    '$cricketTable & .MuiSvgIcon-colorSecondary': {
-      color: '#ff80ab',
-    },
-  },
-  // Fits more players in the sidebar before it has to scroll sideways
-  compactTable: {
-    '&$cricketTable tr td': {
-      paddingLeft: theme.spacing(0.5),
-      paddingRight: theme.spacing(0.5),
-    },
-    '&$cricketTable tr $activePlayerColumn': {
-      paddingLeft: theme.spacing(2),
-      paddingRight: theme.spacing(2),
-    },
   },
   drawer: {
     marginTop: 80,
@@ -92,28 +43,7 @@ const useStyles = makeStyles((theme) => ({
     marginLeft: theme.spacing(3),
     marginRight: theme.spacing(3),
   },
-  editingModeDartBoard: {
-    background: `radial-gradient(circle at center, ${theme.palette.secondary.main} 0, ${theme.palette.grey[200]} 100%)`,
-  },
-  missButton: {
-    position: 'absolute',
-    right: theme.spacing(1),
-    bottom: theme.spacing(1),
-    // Kept small so it stays in the corner outside the round board instead of covering its beds
-    padding: theme.spacing(1),
-    borderRadius: theme.spacing(20),
-    '&:hover': {
-      cursor: 'pointer',
-      background: `linear-gradient(0deg, #171717, 30%, ${theme.palette.background.paper})`,
-    },
-  },
 }));
-
-const BOARD_PADDING = 16;
-const COMPACT_TABLE_PLAYERS = 5;
-const DEFAULT_PLAYER_COLOR = '#808080';
-// Low enough that white text stays readable on the dark background, even if the player's color is white
-const ACTIVE_TINT_OPACITY = 0.3;
 
 const calculateNumberOfHits = (scoringNumber: number, player: string, rounds: DartRound[]) => {
   const playerScores = rounds.map((round) => {
@@ -265,7 +195,6 @@ const CountUpScore = ({ score }: { score: number }) => {
 
 export const CricketGamePage: FC<CricketGamePageProps> = () => {
   const classes = useStyles();
-  const theme = useTheme();
   const history = useHistory();
 
   const pageState: Partial<ICricketGameData> = (history?.location?.state ?? {}) as ICricketGameData;
@@ -292,6 +221,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
   const [showFunStats, setShowFunStats] = useState(false);
 
   const playerColorMap = usePlayerColors(gameData.config.players);
+  const { tableClassName, getColumnProps } = useScoreTable(gameData.config.players, playerColorMap);
 
   const playerStats = gameData?.playerStats ?? {};
   const rounds = gameData?.rounds ?? [{}];
@@ -434,20 +364,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
 
   const gameOver = Object.keys(gameData.playerStats).some((player) => isWinner(player));
 
-  const getColumnProps = (player: string, isHeader = false) => {
-    if (gameOver || player !== currentPlayer) {
-      return {};
-    }
-    const color = playerColorMap[player] ?? DEFAULT_PLAYER_COLOR;
-    return {
-      className: classes.activePlayerColumn,
-      style: {
-        backgroundColor: isHeader ? color : fade(color, ACTIVE_TINT_OPACITY),
-        color: isHeader ? theme.palette.getContrastText(color) : undefined,
-        boxShadow: `inset 3px 0 0 ${color}, inset -3px 0 0 ${color}, -10px 0 14px -6px ${color}, 10px 0 14px -6px ${color}`,
-      },
-    };
-  };
+  const isActive = (player: string) => !gameOver && player === currentPlayer;
 
   // FIXME: add 'opt out' behavior to skip players when they have soft-won
 
@@ -456,32 +373,15 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
       <GameLayout
         eventBanner={<TickerGameEvents events={gameData.events} playerColors={playerColorMap} />}
         sidebar={
-          <table
-            className={`${classes.cricketTable} ${
-              gameData.config.players.length >= COMPACT_TABLE_PLAYERS ? classes.compactTable : ''
-            }`}
-          >
+          <table className={tableClassName} style={{ height: '100%' }}>
             <thead>
             <tr>
               <td></td>
-              {gameData?.config.players.map((player) => {
-                const headerProps = getColumnProps(player, true);
-                return (
-                  <td
-                    key={player}
-                    {...headerProps}
-                    style={{
-                      ...headerProps.style,
-                      borderTopStyle: 'solid',
-                      borderTopWidth: '4px',
-                      borderTopColor: playerColorMap[player] ?? DEFAULT_PLAYER_COLOR,
-                      fontSize: '1.25em',
-                    }}
-                  >
-                    {currentPlayer === player ? '> ' : ''}{playerUtils.displayName(player)}
-                  </td>
-                );
-              })}
+              {gameData?.config.players.map((player) => (
+                <td key={player} {...getColumnProps(player, isActive(player), true)}>
+                  {currentPlayer === player ? '> ' : ''}{playerUtils.displayName(player)}
+                </td>
+              ))}
             </tr>
             </thead>
 
@@ -491,7 +391,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
               {gameData?.config.players.map((player) => (
                 <td
                   key={player}
-                  {...getColumnProps(player)}
+                  {...getColumnProps(player, isActive(player))}
                 >
                   <Badge badgeContent={playerEmoji(player)}>
                     <b style={{ fontFamily: 'monospace', fontSize: '2.5em' }}><CountUpScore
@@ -514,7 +414,7 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
                   </div>
                 </td>
                 {gameData?.config.players.map((player) => {
-                  const columnProps = getColumnProps(player);
+                  const columnProps = getColumnProps(player, isActive(player));
                   return (
                     <td
                       key={`${player}_${scoringNumber}`}
@@ -564,25 +464,13 @@ export const CricketGamePage: FC<CricketGamePageProps> = () => {
             }}
             onSubmit={addScore}
             disabled={!!editScore}
-            sticky={false}
             onStatsClick={() => setShowFunStats(true)}
           />
         }
       >
         {(boardSize) =>
           !gameOver || editScore ? (
-            <>
-              <Box
-                padding={`${BOARD_PADDING}px`}
-                className={editScore ? classes.editingModeDartBoard : ''}
-                style={{ borderRadius: '50%' }}
-              >
-                <DartboardWrapper size={Math.max(boardSize - 2 * BOARD_PADDING, 0)} onClick={handleDartboardClick} />
-              </Box>
-              <Box onClick={() => handleDartboardClick(MISSED_DART)} className={classes.missButton}>
-                <Typography variant="h6">MISS</Typography>
-              </Box>
-            </>
+            <GameBoard size={boardSize} onThrow={handleDartboardClick} editing={!!editScore} />
           ) : (
             <Box>
               <h2>Game over!</h2>

@@ -1,12 +1,10 @@
-import { FC, FormEvent, Fragment, ReactNode } from 'react';
+import { FC, FormEvent, Fragment, ReactNode, useEffect, useRef } from 'react';
 import { Box, Button, Grid, Slide, Tooltip, Typography, makeStyles } from '@material-ui/core';
-import { DartThrow, GameEvent } from 'store/games/types';
+import { DartThrow } from 'store/games/types';
 import { playerUtils } from 'shared/utils';
 import { DartScore } from '../DartScore';
-import { TickerGameEventsProps as TickerGameEvents } from '../TickerGameEvents';
 
 const DEFAULT_PLAYER_COLOR = '#808080';
-const QUICK_BAR_HEIGHT = 56;
 
 const useStyles = makeStyles((theme) => ({
   ticker: {
@@ -17,14 +15,6 @@ const useStyles = makeStyles((theme) => ({
     borderTopLeftRadius: theme.shape.borderRadius,
     borderTopRightRadius: theme.shape.borderRadius,
     border: `2px inset ${theme.palette.grey[500]}`,
-  },
-  sticky: {
-    position: 'sticky',
-    bottom: 0,
-    // The app's QuickBar is fixed to the bottom of the viewport at these sizes
-    [theme.breakpoints.down('sm')]: {
-      bottom: QUICK_BAR_HEIGHT,
-    },
   },
   tickerScoresContainer: {
     position: 'relative',
@@ -55,6 +45,11 @@ const useStyles = makeStyles((theme) => ({
     borderRightWidth: theme.spacing(0.75),
     borderBottomWidth: theme.spacing(0.75),
     borderRadius: theme.shape.borderRadius,
+    transition: 'box-shadow 200ms ease, transform 200ms ease',
+  },
+  highlightedPlayerRound: {
+    boxShadow: '0 0 0 2px #ffffff, 0 0 12px rgba(255, 255, 255, 0.7)',
+    transform: 'translateY(-2px)',
   },
 }));
 
@@ -64,8 +59,6 @@ export interface GameTickerProps {
   rounds: Record<string, unknown>[];
   renderPlayerRound: (player: string, roundIndex: number) => ReactNode;
   playerColors: Record<string, string>;
-  /** Omit when events are rendered in a separate banner (such as GameLayout's eventBanner). */
-  events?: GameEvent[];
   /** Score entry is hidden when there is no current player. */
   currentPlayer?: string;
   darts: DartThrow[];
@@ -76,8 +69,8 @@ export interface GameTickerProps {
   /** Blocks saving without disabling dart selection. */
   submitDisabled?: boolean;
   onStatsClick?: () => void;
-  /** Sticks to the bottom of the viewport. Turn off inside a layout that already places the ticker. */
-  sticky?: boolean;
+  /** Highlights and scrolls to a specific player's round in the ticker. */
+  highlightedRound?: { player: string; round: number } | null;
 }
 
 export const GameTicker: FC<GameTickerProps> = ({
@@ -85,7 +78,6 @@ export const GameTicker: FC<GameTickerProps> = ({
   rounds,
   renderPlayerRound,
   playerColors,
-  events,
   currentPlayer,
   darts,
   selectedDart,
@@ -94,9 +86,18 @@ export const GameTicker: FC<GameTickerProps> = ({
   disabled = false,
   submitDisabled = false,
   onStatsClick,
-  sticky = true,
+  highlightedRound,
 }) => {
   const classes = useStyles();
+  const roundRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (!highlightedRound) {
+      return;
+    }
+    const key = `${highlightedRound.player}_${highlightedRound.round}`;
+    roundRefs.current[key]?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [highlightedRound]);
 
   const renderDart = (index: number, position: 'default' | 'left' | 'right') => (
     <DartScore
@@ -109,7 +110,7 @@ export const GameTicker: FC<GameTickerProps> = ({
   );
 
   return (
-    <Box className={`${classes.ticker} ${sticky ? classes.sticky : ''}`}>
+    <Box className={classes.ticker}>
       <Grid container>
         {onStatsClick && (
           <Grid item xs="auto">
@@ -130,30 +131,38 @@ export const GameTicker: FC<GameTickerProps> = ({
                 {rounds.map((round, index) => (
                   <Fragment key={index}>
                     <Box className={classes.tickerRoundNumber}>{index + 1}</Box>
-                    {Object.keys(round).map((player) => (
-                      <Slide key={`${player}_round_${index}_scores`} direction="right" in={true} timeout={800}>
-                        <Box display="flex">
-                          <Tooltip title={`${playerUtils.displayName(player)} round # ${index + 1}`}>
-                            <Box
-                              display="flex"
-                              className={classes.playerRound}
-                              justifyContent="row-reverse"
-                              style={{
-                                backgroundColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
-                                borderColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
-                              }}
-                            >
-                              {renderPlayerRound(player, index)}
-                            </Box>
-                          </Tooltip>
-                        </Box>
-                      </Slide>
-                    ))}
+                    {Object.keys(round).map((player) => {
+                      const isHighlighted =
+                        highlightedRound?.player === player && highlightedRound?.round === index;
+                      return (
+                        <Slide key={`${player}_round_${index}_scores`} direction="right" in={true} timeout={800}>
+                          <div
+                            ref={(el) => {
+                              roundRefs.current[`${player}_${index}`] = el;
+                            }}
+                            style={{ display: 'flex' }}
+                          >
+                            <Tooltip title={`${playerUtils.displayName(player)} round # ${index + 1}`}>
+                              <Box
+                                display="flex"
+                                className={`${classes.playerRound} ${isHighlighted ? classes.highlightedPlayerRound : ''}`}
+                                justifyContent="row-reverse"
+                                style={{
+                                  backgroundColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
+                                  borderColor: playerColors[player] ?? DEFAULT_PLAYER_COLOR,
+                                }}
+                              >
+                                {renderPlayerRound(player, index)}
+                              </Box>
+                            </Tooltip>
+                          </div>
+                        </Slide>
+                      );
+                    })}
                   </Fragment>
                 ))}
               </Box>
             </Box>
-            {events && <TickerGameEvents events={events} playerColors={playerColors} />}
           </Box>
         </Grid>
         <Grid item xs={12} md="auto">
