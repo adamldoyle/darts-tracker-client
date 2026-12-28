@@ -7,14 +7,18 @@ import {
   Box,
   Checkbox,
   CircularProgress,
+  Drawer,
   fade,
   FormControlLabel,
+  IconButton,
   makeStyles,
   Tooltip,
   Typography,
 } from '@material-ui/core';
+import { Close } from '@material-ui/icons';
 import { selectors as leagueSelectors } from 'store/leagues/slice';
 import { DartboardClickDetails, isDoubleScore, isTripleScore } from '../DartboardWrapper';
+import { DartboardHeatmap } from '../DartboardHeatmap';
 import { DartScore } from '../DartScore';
 import {
   DartRound,
@@ -54,6 +58,7 @@ import shanghai from '../../../images/shanghai.gif';
 export interface ScoreboardProps {}
 
 const NO_PLAYERS: string[] = [];
+const NO_DART_ROUNDS: DartRound[] = [];
 // FIXME: should we fallback charts and displays to orignal color options?
 const DEFAULT_PLAYER_COLOR = '#808080';
 const ACTIVE_TINT_OPACITY = 0.25;
@@ -150,6 +155,15 @@ const buildScoreboardEvents = (data: IGameData, playerDisplayNames?: Record<stri
 };
 
 const useStyles = makeStyles((theme) => ({
+  statsDrawer: {
+    marginTop: 80,
+    border: `1px solid grey`,
+    height: 'calc(100% - 95px)',
+    width: 500,
+    maxWidth: '100%',
+    borderTopRightRadius: 10,
+    borderBottomRightRadius: 10,
+  },
   // Contributes no width of its own, so changing text can't resize the sidebar
   turnInfo: {
     width: 0,
@@ -313,6 +327,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const [editModeScores, setEditModeScores] = useState<IEditRounds | undefined>();
   const [responsePop, setResponsePop] = useState<string | undefined>();
   const [doubleOut, setDoubleOut] = useState<boolean>(true);
+  const [showStats, setShowStats] = useState(false);
 
   const players = gameData?.config.players ?? NO_PLAYERS;
   const playerColors = usePlayerColors(players);
@@ -763,57 +778,91 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     </>
   );
 
-  return (
-    <GameLayout
-      eventBanner={
-        <TickerGameEvents events={gameEvents} playerColors={playerColors} playerDisplayNames={playerDisplayNames} />
-      }
-      sidebar={renderSidebar()}
-      ticker={
-        <GameTicker
-          title={`${gameConfig.goal}`}
-          rounds={rounds}
-          renderPlayerRound={renderTickerScore}
-          playerColors={playerColors}
-          playerDisplayNames={playerDisplayNames}
-          currentPlayer={currentPlayer}
-          darts={darts}
-          selectedDart={selectedDart}
-          onSelectDart={(index) => {
-            setEditScore(null);
-            toggleSelectedDart(index);
-          }}
-          onSubmit={addScore}
-          disabled={saving || !!editScore || !!editModeScores}
-          submitDisabled={!darts[0]}
-          highlightedRound={editScore ? { player: editScore.player, round: editScore.round } : null}
-        />
-      }
-    >
-      {(boardSize) => (
-        <>
-          {!gameOver || editScore ? (
-            <GameBoard size={boardSize} onThrow={handleDartboardClick} editing={!!editScore} />
-          ) : (
-            <Box maxHeight="100%" padding={2} style={{ overflowY: 'auto' }}>
-              <h2>Rankings</h2>
-              {sortedPlayers.map((sortedPlayer) => (
-                <h3 key={sortedPlayer.email}>
-                  {sortedPlayer.ranking}. {getDisplayName(sortedPlayer.email)}{' '}
-                  {playerEmoji(sortedPlayer.email)} {displayElo(sortedPlayer.email, preGameElo, postGameEloData)}
-                </h3>
-              ))}
-            </Box>
+  const renderStatsDrawer = () => (
+    <Drawer anchor="left" open={showStats} variant="persistent" classes={{ paper: classes.statsDrawer }}>
+      <Box display="flex" justifyContent="space-between" alignItems="center" paddingX={3} paddingTop={3}>
+        <Typography component="h3" variant="h5">
+          Throw Heatmap
+        </Typography>
+        <Tooltip title="Close drawer">
+          <IconButton onClick={() => setShowStats(false)} size="small">
+            <Close />
+          </IconButton>
+        </Tooltip>
+      </Box>
+      {showStats && (
+        <Box padding={3} style={{ overflowY: 'auto' }}>
+          <DartboardHeatmap
+            dartRounds={gameData.dartRounds ?? NO_DART_ROUNDS}
+            players={gameConfig.players}
+            playerColors={playerColors}
+            playerDisplayNames={playerDisplayNames}
+          />
+          {hasUntrackedTurns && (
+            <Typography variant="body2" align="center">
+              Turns saved without individual darts are not included.
+            </Typography>
           )}
-          {responsePop && (
-            <img
-              src={responsePop}
-              alt="Score reaction"
-              style={{ position: 'absolute', width: '50%', maxHeight: '100%', objectFit: 'contain', pointerEvents: 'none' }}
-            />
-          )}
-        </>
+        </Box>
       )}
-    </GameLayout>
+    </Drawer>
+  );
+
+  return (
+    <>
+      <GameLayout
+        eventBanner={
+          <TickerGameEvents events={gameEvents} playerColors={playerColors} playerDisplayNames={playerDisplayNames} />
+        }
+        sidebar={renderSidebar()}
+        ticker={
+          <GameTicker
+            title={`${gameConfig.goal}`}
+            rounds={rounds}
+            renderPlayerRound={renderTickerScore}
+            playerColors={playerColors}
+            playerDisplayNames={playerDisplayNames}
+            currentPlayer={currentPlayer}
+            darts={darts}
+            selectedDart={selectedDart}
+            onSelectDart={(index) => {
+              setEditScore(null);
+              toggleSelectedDart(index);
+            }}
+            onSubmit={addScore}
+            disabled={saving || !!editScore || !!editModeScores}
+            submitDisabled={!darts[0]}
+            onStatsClick={() => setShowStats(true)}
+            highlightedRound={editScore ? { player: editScore.player, round: editScore.round } : null}
+          />
+        }
+      >
+        {(boardSize) => (
+          <>
+            {!gameOver || editScore ? (
+              <GameBoard size={boardSize} onThrow={handleDartboardClick} editing={!!editScore} />
+            ) : (
+              <Box maxHeight="100%" padding={2} style={{ overflowY: 'auto' }}>
+                <h2>Rankings</h2>
+                {sortedPlayers.map((sortedPlayer) => (
+                  <h3 key={sortedPlayer.email}>
+                    {sortedPlayer.ranking}. {getDisplayName(sortedPlayer.email)}{' '}
+                    {playerEmoji(sortedPlayer.email)} {displayElo(sortedPlayer.email, preGameElo, postGameEloData)}
+                  </h3>
+                ))}
+              </Box>
+            )}
+            {responsePop && (
+              <img
+                src={responsePop}
+                alt="Score reaction"
+                style={{ position: 'absolute', width: '50%', maxHeight: '100%', objectFit: 'contain', pointerEvents: 'none' }}
+              />
+            )}
+          </>
+        )}
+      </GameLayout>
+      {renderStatsDrawer()}
+    </>
   );
 };

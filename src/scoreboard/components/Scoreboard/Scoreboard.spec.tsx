@@ -205,6 +205,15 @@ describe('Scoreboard', () => {
     expect(document.querySelector('img[src="shanghai.gif"]')).toBeInTheDocument();
   });
 
+  test('shows a heatmap that includes newly saved darts', async () => {
+    await renderComponent([{ [ALICE]: 60 }], 301, [{ [ALICE]: [dart('T20', 60), MISSED_DART, MISSED_DART] }]);
+    fireEvent.click(screen.getByText('Stats'));
+    expect(screen.getByText('T20: 1')).toBeInTheDocument();
+    throwDart('T20', 60);
+    await save();
+    expect(screen.getByText('T20: 2')).toBeInTheDocument();
+  });
+
   test('detects a non-double bust when editing a throw with double-out enabled', async () => {
     await renderComponent([{ [ALICE]: 10, [BOB]: 10 }], 20, [
       { [ALICE]: [dart('S10', 10), MISSED_DART, MISSED_DART], [BOB]: [dart('S10', 10), MISSED_DART, MISSED_DART] },
