@@ -59,7 +59,7 @@ export interface ScoreboardProps {}
 
 const NO_PLAYERS: string[] = [];
 const NO_DART_ROUNDS: DartRound[] = [];
-// FIXME: should we fallback charts and displays to orignal color options?
+// FIXME: should we fallback charts and displays to original color options?
 const DEFAULT_PLAYER_COLOR = '#808080';
 const ACTIVE_TINT_OPACITY = 0.25;
 
@@ -205,19 +205,10 @@ const useStyles = makeStyles((theme) => ({
     fontSize: '1.1rem',
     marginBottom: theme.spacing(0.5),
   },
-  // Fits three lines of scores and scrolls beyond that. The list is positioned so its content can't stretch the column.
   roundScores: {
-    position: 'relative',
-    height: 80,
-    minWidth: 150,
+    maxWidth: 150,
   },
   roundScoresList: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    overflowY: 'auto',
     display: 'flex',
     flexWrap: 'wrap',
     alignContent: 'flex-start',
@@ -321,7 +312,6 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const [gameData, setGameData] = useState<IGameData | undefined>();
   const { darts, selectedDart, throwDart, toggleSelectedDart, clearSelectedDart, clearDarts } = useDartThrows();
   const [editScore, setEditScore] = useState<RoundInfo | null>(null);
-  // FIXME: Only covers scores entered since the page loaded, can we store or recalculate for advanced stats?
   const [gameEvents, setGameEvents] = useState<GameEvent[]>([]);
   const [saving, setSaving] = useState(false);
   const [editModeScores, setEditModeScores] = useState<IEditRounds | undefined>();
@@ -365,6 +355,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const currentRound = rounds.length - 1;
   const playerStats = gameData.playerStats;
   const sortedPlayers = Object.values(playerStats).sort(comparePlayerStats);
+  const finishedPlayers = sortedPlayers.filter((sp) => sp.remaining === 0);
 
   const remainingRoundPlayers = gameConfig.players.filter(
     (player) =>
@@ -665,6 +656,88 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     );
   };
 
+  const renderPlayerRow = (player: string, closed?: boolean) => {
+    const color = playerColors[player] ?? DEFAULT_PLAYER_COLOR;
+    const isActive = !gameOver && player === currentPlayer;
+    const stats = playerStats[player];
+    const playerRoundIndices = rounds
+      .map((round, idx) => (round[player] !== undefined ? idx : -1))
+      .filter((idx) => idx !== -1)
+      .reverse();
+
+    return (
+      <tr
+        key={player}
+        className={classes.playerRow}
+        style={{
+          backgroundColor: isActive ? fade(color, ACTIVE_TINT_OPACITY) : undefined,
+          boxShadow: isActive ? `0 0 0 1px ${fade(color, 0.6)}, 0 4px 12px rgba(0, 0, 0, 0.5)` : undefined,
+        }}
+      >
+        <td className={classes.historyCell} style={{ borderLeftColor: color }}>
+          <div
+            className={classes.playerHeader}
+            style={{
+              cursor: newGame ? 'pointer' : undefined,
+              textDecoration: gameConfig.forfeits?.includes(player) ? 'line-through' : undefined,
+              color,
+            }}
+            onClick={() => toggleForfeit(player)}
+          >
+            {isActive ? '> ' : ''}
+            {getDisplayName(player)}
+            {gameConfig.forfeits?.includes(player) ? (<b> FORFEIT</b>) : closed && (<b> CLOSED</b>)}
+          </div>
+          <div className={classes.roundScores}>
+            <div className={classes.roundScoresList}>
+              {playerRoundIndices.map((roundNum) => {
+                const isSelectedRound = editScore?.player === player && editScore?.round === roundNum;
+                return (
+                  <span
+                    key={roundNum}
+                    className={classes.roundScoreChip}
+                    onClick={() => handleRoundScoreClick(player, roundNum)}
+                    style={
+                      isSelectedRound
+                        ? { borderColor: color, backgroundColor: fade(color, 0.25) }
+                        : undefined
+                    }
+                  >
+                    {renderScore(roundNum, player)}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </td>
+        <td className={classes.scoreCell}>
+          <Badge badgeContent={playerEmoji(player)}>
+            {/* Sized for the starting score, so the column stays put as scores lose digits */}
+            <span className={classes.bigScore} style={{ minWidth: `${`${gameConfig.goal}`.length}ch` }}>
+              {stats.remaining}
+            </span>
+          </Badge>
+        </td>
+        <td className={classes.statsCell}>
+          <div className={classes.stat}>
+            <span className={classes.statLabel}>AVG</span>
+            <span className={classes.statValue}>
+              {stats.roundsPlayed ? formatDivision(stats.total, stats.roundsPlayed, 1) : '–'}
+            </span>
+          </div>
+          <div className={classes.stat}>
+            <span className={classes.statLabel}>ELO</span>
+            <span className={classes.statValue}>{formatNumber(preGameElo?.[player] ?? DEFAULT_ELO, 1)}</span>
+          </div>
+          <div className={classes.stat}>
+            <span className={classes.statLabel}>Rounds: </span>
+            <span className={classes.statValue}>{stats.roundsPlayed ?? '-'}</span>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+
   const renderSidebar = () => (
     <>
       <div className={classes.turnInfo}>
@@ -687,82 +760,26 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
       </div>
       <table className={classes.playerTable}>
         <tbody>
-          {gameConfig.players.map((player) => {
-            const color = playerColors[player] ?? DEFAULT_PLAYER_COLOR;
-            const isActive = !gameOver && player === currentPlayer;
-            const stats = playerStats[player];
-            const playerRoundIndices = rounds
-              .map((round, idx) => (round[player] !== undefined ? idx : -1))
-              .filter((idx) => idx !== -1)
-              .reverse();
-
-            return (
-              <tr
-                key={player}
-                className={classes.playerRow}
-                style={{
-                  backgroundColor: isActive ? fade(color, ACTIVE_TINT_OPACITY) : undefined,
-                  boxShadow: isActive ? `0 0 0 1px ${fade(color, 0.6)}, 0 4px 12px rgba(0, 0, 0, 0.5)` : undefined,
-                }}
+          {finishedPlayers.length > 0 && (<tr>
+            <td>
+              <div
+                className={classes.playerHeader}
               >
-                <td className={classes.historyCell} style={{ borderLeftColor: color }}>
-                  <div
-                    className={classes.playerHeader}
-                    style={{
-                      cursor: newGame ? 'pointer' : undefined,
-                      textDecoration: gameConfig.forfeits?.includes(player) ? 'line-through' : undefined,
-                      color,
-                    }}
-                    onClick={() => toggleForfeit(player)}
-                  >
-                    {isActive ? '> ' : ''}
-                    {getDisplayName(player)}
-                  </div>
-                  <div className={classes.roundScores}>
-                    <div className={classes.roundScoresList}>
-                      {playerRoundIndices.map((roundNum) => {
-                        const isSelectedRound = editScore?.player === player && editScore?.round === roundNum;
-                        return (
-                          <span
-                            key={roundNum}
-                            className={classes.roundScoreChip}
-                            onClick={() => handleRoundScoreClick(player, roundNum)}
-                            style={
-                              isSelectedRound
-                                ? { borderColor: color, backgroundColor: fade(color, 0.25) }
-                                : undefined
-                            }
-                          >
-                            {renderScore(roundNum, player)}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </td>
-                <td className={classes.scoreCell}>
-                  <Badge badgeContent={playerEmoji(player)}>
-                    {/* Sized for the starting score, so the column stays put as scores lose digits */}
-                    <span className={classes.bigScore} style={{ minWidth: `${`${gameConfig.goal}`.length}ch` }}>
-                      {stats.remaining}
-                    </span>
-                  </Badge>
-                </td>
-                <td className={classes.statsCell}>
-                  <div className={classes.stat}>
-                    <span className={classes.statLabel}>AVG</span>
-                    <span className={classes.statValue}>
-                      {stats.roundsPlayed ? formatDivision(stats.total, stats.roundsPlayed, 1) : '–'}
-                    </span>
-                  </div>
-                  <div className={classes.stat}>
-                    <span className={classes.statLabel}>ELO</span>
-                    <span className={classes.statValue}>{formatNumber(preGameElo?.[player] ?? DEFAULT_ELO, 1)}</span>
-                  </div>
-                </td>
-              </tr>
-            );
-          })}
+                Playing:
+              </div>
+            </td>
+          </tr>)}
+          {gameConfig.players.filter((p) => !finishedPlayers.find((sp) => sp.email === p)).map((player) => renderPlayerRow(player))}
+          {finishedPlayers.length > 0 && (<tr>
+            <td>
+              <div
+                className={classes.playerHeader}
+              >
+                Finished:
+              </div>
+            </td>
+          </tr>)}
+          {finishedPlayers.map((sp) => renderPlayerRow(sp.email, true))}
         </tbody>
       </table>
       <Box padding={1}>
