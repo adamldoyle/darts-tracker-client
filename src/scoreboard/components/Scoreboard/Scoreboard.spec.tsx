@@ -224,4 +224,42 @@ describe('Scoreboard', () => {
     await act(async () => undefined);
     expect(savedRounds()[0]).toEqual({ [ALICE]: -1, [BOB]: 10 });
   });
+
+  test('applies independent highlights for highest, lowest, bust, closing, and reaction rounds', async () => {
+    await renderComponent([{ [ALICE]: 30, [BOB]: 10 }, { [ALICE]: -1 }], 30, [
+      {
+        [ALICE]: [dart('S5', 5), dart('D5', 10), dart('T5', 15)],
+        [BOB]: [dart('S10', 10), MISSED_DART, MISSED_DART],
+      },
+      { [ALICE]: [dart('S20', 20), null, null] },
+    ]);
+    const aliceRound1Chip = screen.getAllByText('30')[0];
+    expect(aliceRound1Chip).toHaveAttribute('data-highlights', 'closing shanghai highest');
+    const bobRound1Chip = screen.getAllByText('10')[0];
+    expect(bobRound1Chip).toHaveAttribute('data-highlights', 'lowest');
+    const aliceBustChip = screen.getAllByText('x')[0];
+    expect(aliceBustChip).toHaveAttribute('data-highlights', 'bust');
+  });
+
+  test('explains every highlight on a round in the score and ticker tooltips', async () => {
+    await renderComponent([{ [ALICE]: 30, [BOB]: 10 }], 30, [
+      {
+        [ALICE]: [dart('S5', 5), dart('D5', 10), dart('T5', 15)],
+        [BOB]: [dart('S10', 10), MISSED_DART, MISSED_DART],
+      },
+    ]);
+    const explanations = [/Closed out the game/, /Shanghai: single, double and triple/, /Highest round score/];
+
+    const chip = screen.getAllByText('30')[0];
+    fireEvent.mouseOver(chip);
+    const chipTooltip = await screen.findByRole('tooltip');
+    explanations.forEach((text) => expect(chipTooltip).toHaveTextContent(text));
+    expect(chipTooltip).not.toHaveTextContent(/Lowest|Bust/);
+    fireEvent.mouseLeave(chip);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+
+    fireEvent.mouseOver(screen.getByText('D5'));
+    const tickerTooltip = await screen.findByRole('tooltip');
+    [/alice round # 1/, ...explanations].forEach((text) => expect(tickerTooltip).toHaveTextContent(text));
+  });
 });

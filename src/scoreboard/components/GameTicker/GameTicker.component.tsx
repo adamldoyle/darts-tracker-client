@@ -72,6 +72,8 @@ export interface GameTickerProps {
   onStatsClick?: () => void;
   /** Highlights and scrolls to a specific player's round in the ticker. */
   highlightedRound?: { player: string; round: number } | null;
+  /** Extra content for a round's tooltip, shown below its player and number. */
+  renderRoundTooltip?: (player: string, roundIndex: number) => ReactNode;
 }
 
 export const GameTicker: FC<GameTickerProps> = ({
@@ -89,6 +91,7 @@ export const GameTicker: FC<GameTickerProps> = ({
   submitDisabled = false,
   onStatsClick,
   highlightedRound,
+  renderRoundTooltip,
 }) => {
   const classes = useStyles();
   const roundRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -145,7 +148,14 @@ export const GameTicker: FC<GameTickerProps> = ({
                             }}
                             style={{ display: 'flex' }}
                           >
-                            <Tooltip title={`${getDisplayName(player)} round # ${index + 1}`}>
+                            <Tooltip
+                              title={
+                                <>
+                                  {`${getDisplayName(player)} round # ${index + 1}`}
+                                  {renderRoundTooltip?.(player, index)}
+                                </>
+                              }
+                            >
                               <Box
                                 display="flex"
                                 className={`${classes.playerRound} ${isHighlighted ? classes.highlightedPlayerRound : ''}`}

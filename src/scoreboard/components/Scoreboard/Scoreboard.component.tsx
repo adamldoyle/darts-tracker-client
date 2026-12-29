@@ -17,19 +17,10 @@ import {
 } from '@material-ui/core';
 import { Close } from '@material-ui/icons';
 import { selectors as leagueSelectors } from 'store/leagues/slice';
-import { DartboardClickDetails, isDoubleScore, isTripleScore } from '../DartboardWrapper';
+import { DartboardClickDetails } from '../DartboardWrapper';
 import { DartboardHeatmap } from '../DartboardHeatmap';
 import { DartScore } from '../DartScore';
-import {
-  DartRound,
-  DartThrow,
-  GameEvent,
-  GameEventReaction,
-  IEditRounds,
-  IGameData,
-  IRounds,
-  RoundInfo,
-} from 'store/games/types';
+import { DartRound, IEditRounds, IGameData, IRounds, RoundInfo } from 'store/games/types';
 import {
   buildGameData,
   comparePlayerStats,
@@ -39,7 +30,7 @@ import {
   scoreTurn,
   sumDarts,
 } from 'store/games/helpers';
-import { CLOSE_BREAKPOINT, selectors as gamesSelectors } from 'store/games/slice';
+import { selectors as gamesSelectors } from 'store/games/slice';
 import { playerUtils } from 'shared/utils';
 import { formatDivision, formatNumber } from 'shared/utils/numbers';
 import { hooks as gameHooks } from 'store/games/slice';
@@ -51,9 +42,7 @@ import { TickerGameEvents } from '../TickerGameEvents';
 import { useDartThrows, usePlayerColors } from '../../hooks';
 import { IRootState } from 'store/types';
 import { DEFAULT_ELO, calculateGameElos } from 'store/games/elo';
-import lawOfAverages from '../../../images/law-of-averages.gif';
-import bagOfDicks from '../../../images/bag-of-dicks.gif';
-import shanghai from '../../../images/shanghai.gif';
+import { buildRoundEvents, buildRoundHighlights, combineHighlightStyles } from '../../utils/roundEvents';
 
 export interface ScoreboardProps {}
 
@@ -64,95 +53,6 @@ const DEFAULT_PLAYER_COLOR = '#808080';
 const ACTIVE_TINT_OPACITY = 0.25;
 
 const NOT_THROWN: DartboardClickDetails = { bed: '–', ring: '', score: 0 };
-
-const standardDeviation = (arr: number[], average: number) => {
-  if (arr.length === 0) {
-    return 0;
-  }
-  const variance = arr.reduce((acc, score) => acc + (score - average) ** 2, 0) / arr.length;
-  return Math.sqrt(variance);
-};
-
-const getTurnReaction = (
-  playerScores: number[],
-  total: number,
-  remaining: number,
-  throws?: DartThrow[],
-): GameEventReaction | undefined => {
-  const throwSegments = throws?.map((t) => t?.bed ?? '');
-  const throwValues = throws?.map((t) => t?.score ?? 0);
-  if ((throws?.length ?? 0) > 0) {
-    // FIXME: Reactions are words, so they work for now
-    if (throwValues?.includes(20) && throwValues?.includes(5) && throwValues?.includes(1)) {
-      return { image: bagOfDicks, label: '' };
-    }
-    const lowestValue = [...(throwValues ?? [])].sort((a, b) => a - b)[0];
-    const hasDoubleTriple = !!throwSegments?.find(isDoubleScore) && !!throwSegments?.find(isTripleScore)
-    if (hasDoubleTriple && lowestValue && throwValues?.includes(lowestValue * 2) && throwValues?.includes(lowestValue * 3)) {
-      return { image: shanghai, label: '' };
-    }
-  }
-
-  const average = formatDivision(total, playerScores.length, 1);
-  const stdDev = standardDeviation(playerScores, average);
-  const scoresRev = [...playerScores].reverse();
-  if (stdDev > 40 && scoresRev[0] < scoresRev[1] && remaining > CLOSE_BREAKPOINT) {
-    return { image: lawOfAverages, label: '' };
-  }
-  return undefined;
-};
-
-const createScoreEvent = (
-  player: string,
-  roundNum: number,
-  newScore: number,
-  remaining: number,
-  reaction?: GameEventReaction,
-  playerDisplayNames?: Record<string, string>,
-): GameEvent => {
-  const name = playerDisplayNames?.[player] ?? playerUtils.displayName(player);
-  const eventInfo = { roundInfo: { player, round: roundNum, dart: null }, sticky: true, reaction };
-  const flavor = reaction?.label ? ` — ${reaction.label}` : '';
-  if (newScore === -1) {
-    return { ...eventInfo, eventName: 'Bust', eventDescription: `${name} stays at ${remaining}${flavor}` };
-  }
-  if (remaining === 0) {
-    return { ...eventInfo, eventName: 'Finished', eventDescription: `${name} closed with ${newScore}${flavor}` };
-  }
-  return { ...eventInfo, eventName: 'Score', eventDescription: `${name} ${newScore} --> ${remaining}${flavor}` };
-};
-
-const buildScoreboardEvents = (data: IGameData, playerDisplayNames?: Record<string, string>): GameEvent[] => {
-  const events: GameEvent[] = [];
-  const runningRemaining: Record<string, number> = {};
-  const runningTotal: Record<string, number> = {};
-  const runningScores: Record<string, number[]> = {};
-
-  data.config.players.forEach((player) => {
-    runningRemaining[player] = data.config.goal;
-    runningTotal[player] = 0;
-    runningScores[player] = [];
-  });
-
-  data.rounds.forEach((round, roundNum) => {
-    data.config.players.forEach((player) => {
-      const score = round[player];
-      if (score === undefined) {
-        return;
-      }
-      const turnDarts = data.dartRounds?.[roundNum]?.[player];
-      const validScore = score === -1 ? 0 : score;
-      runningTotal[player] += validScore;
-      runningRemaining[player] -= validScore;
-      runningScores[player].push(score);
-
-      const reaction = getTurnReaction(runningScores[player], runningTotal[player], runningRemaining[player], turnDarts);
-      events.push(createScoreEvent(player, roundNum, score, runningRemaining[player], reaction, playerDisplayNames));
-    });
-  });
-
-  return events;
-};
 
 const useStyles = makeStyles((theme) => ({
   statsDrawer: {
@@ -209,13 +109,13 @@ const useStyles = makeStyles((theme) => ({
     maxWidth: 150,
   },
   roundScoresList: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignContent: 'flex-start',
+    display: 'grid',
+    gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
     gap: theme.spacing(0.5),
   },
   roundScoreChip: {
     padding: theme.spacing(0.25, 0.75),
+    textAlign: 'center',
     backgroundColor: '#171717',
     border: `1px solid ${theme.palette.grey[800]}`,
     borderRadius: theme.shape.borderRadius,
@@ -226,6 +126,18 @@ const useStyles = makeStyles((theme) => ({
     '&:hover': {
       borderColor: theme.palette.grey[500],
     },
+  },
+  highlightNote: {
+    display: 'flex',
+    alignItems: 'center',
+  },
+  highlightSwatch: {
+    flexShrink: 0,
+    boxSizing: 'border-box',
+    width: 12,
+    height: 12,
+    marginRight: theme.spacing(0.75),
+    backgroundColor: '#171717',
   },
   statsCell: {
     borderLeft: `1px solid ${theme.palette.grey[800]}`,
@@ -312,7 +224,6 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
   const [gameData, setGameData] = useState<IGameData | undefined>();
   const { darts, selectedDart, throwDart, toggleSelectedDart, clearSelectedDart, clearDarts } = useDartThrows();
   const [editScore, setEditScore] = useState<RoundInfo | null>(null);
-  const [gameEvents, setGameEvents] = useState<GameEvent[]>([]);
   const [saving, setSaving] = useState(false);
   const [editModeScores, setEditModeScores] = useState<IEditRounds | undefined>();
   const [responsePop, setResponsePop] = useState<string | undefined>();
@@ -337,10 +248,15 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
       (async () => {
         const { game } = await API.get('leagues', `/leagues/${selectedLeague.leagueKey}/games/${gameId}`, {});
         setGameData(game.data);
-        setGameEvents(buildScoreboardEvents(game.data, playerDisplayNames));
       })();
     }
-  }, [gameId, selectedLeague, playerDisplayNames]);
+  }, [gameId, selectedLeague]);
+
+  const gameEvents = useMemo(
+    () => (gameData ? buildRoundEvents(gameData, playerDisplayNames) : []),
+    [gameData, playerDisplayNames],
+  );
+  const roundHighlights = useMemo(() => (gameData ? buildRoundHighlights(gameData) : []), [gameData]);
 
   if (!gameData) {
     return (
@@ -378,25 +294,6 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     setResponsePop(undefined);
   };
 
-  const getScoreReaction = (player: string, _throws?: DartThrow[]): GameEventReaction | undefined => {
-    const playerScores = rounds.map((round) => round[player]).filter((score) => score !== undefined);
-    return getTurnReaction(playerScores, playerStats[player].total, playerStats[player].remaining, _throws);
-  };
-
-  const addScoreEvent = (
-    player: string,
-    roundNum: number,
-    newScore: number,
-    remaining: number,
-    reaction?: GameEventReaction,
-  ) => {
-    const event = createScoreEvent(player, roundNum, newScore, remaining, reaction, playerDisplayNames);
-    if (reaction) {
-      showReaction(reaction.image);
-    }
-    setGameEvents((prevEvents) => [...prevEvents, event]);
-  };
-
   const persistGame = async (newGameData: IGameData) => {
     setGameData(newGameData);
     await saveGame(selectedLeague?.leagueKey, gameId, newGameData);
@@ -419,12 +316,14 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     newRounds[roundNum][currentPlayer] = newScore;
     const newDartRounds = rounds.map((_, i) => ({ ...gameData.dartRounds?.[i] }));
     newDartRounds[roundNum][currentPlayer] = turn;
-    const reaction = getScoreReaction(
-      currentPlayer,
-      turn,
-    );
     const newGameData = buildGameData(gameData.config, newRounds, newDartRounds);
-    addScoreEvent(currentPlayer, roundNum, newScore, newGameData.playerStats[currentPlayer].remaining, reaction);
+    const { reaction } =
+      buildRoundEvents(newGameData).find(
+        ({ roundInfo }) => roundInfo.player === currentPlayer && roundInfo.round === roundNum,
+      ) ?? {};
+    if (reaction) {
+      showReaction(reaction.image);
+    }
     clearDarts();
     await persistGame(newGameData);
   };
@@ -589,8 +488,32 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     return null;
   };
 
+  const getRoundHighlights = (player: string, roundNum: number) => roundHighlights[roundNum]?.[player] ?? [];
+
+  const renderHighlightTooltip = (player: string, roundNum: number) => {
+    const highlights = getRoundHighlights(player, roundNum);
+    if (highlights.length === 0) {
+      return null;
+    }
+    return (
+      <>
+        {highlights.map(({ id, description, style }) => (
+          <div key={id} className={classes.highlightNote}>
+            {/* Swatches have no text, so a highlight's text color is shown as a fill */}
+            <span
+              className={classes.highlightSwatch}
+              style={style.color ? { backgroundColor: style.color } : style}
+            />
+            {description}
+          </div>
+        ))}
+      </>
+    );
+  };
+
   const renderTickerScore = (player: string, roundNum: number) => {
     const turn = gameData.dartRounds?.[roundNum]?.[player];
+    const highlightStyle = combineHighlightStyles(getRoundHighlights(player, roundNum));
     if (!turn) {
       return (
         <Box paddingX={2} paddingY={1} style={{ backgroundColor: '#171717', cursor: 'pointer' }} onClick={openEditMode}>
@@ -606,6 +529,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
           key={idx}
           position={idx === 0 ? 'left' : idx === turn.length - 1 ? 'right' : 'default'}
           dart={dart ?? NOT_THROWN}
+          highlightStyle={highlightStyle}
           onClick={() => {
             if (editModeScores) {
               return;
@@ -662,9 +586,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     const stats = playerStats[player];
     const playerRoundIndices = rounds
       .map((round, idx) => (round[player] !== undefined ? idx : -1))
-      .filter((idx) => idx !== -1)
-      .reverse();
-
+      .filter((idx) => idx !== -1);
     return (
       <tr
         key={player}
@@ -692,19 +614,22 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
             <div className={classes.roundScoresList}>
               {playerRoundIndices.map((roundNum) => {
                 const isSelectedRound = editScore?.player === player && editScore?.round === roundNum;
+                const highlights = getRoundHighlights(player, roundNum);
+                const highlightStyle = combineHighlightStyles(highlights);
+                const chipStyle = isSelectedRound
+                  ? { borderColor: color, ...highlightStyle, backgroundColor: fade(color, 0.25), boxShadow: undefined }
+                  : highlightStyle;
                 return (
-                  <span
-                    key={roundNum}
-                    className={classes.roundScoreChip}
-                    onClick={() => handleRoundScoreClick(player, roundNum)}
-                    style={
-                      isSelectedRound
-                        ? { borderColor: color, backgroundColor: fade(color, 0.25) }
-                        : undefined
-                    }
-                  >
-                    {renderScore(roundNum, player)}
-                  </span>
+                  <Tooltip key={roundNum} title={renderHighlightTooltip(player, roundNum) ?? ''}>
+                    <span
+                      className={classes.roundScoreChip}
+                      data-highlights={highlights.map(({ id }) => id).join(' ') || undefined}
+                      onClick={() => handleRoundScoreClick(player, roundNum)}
+                      style={chipStyle}
+                    >
+                      {renderScore(roundNum, player)}
+                    </span>
+                  </Tooltip>
                 );
               })}
             </div>
@@ -851,6 +776,7 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
             submitDisabled={!darts[0]}
             onStatsClick={() => setShowStats(true)}
             highlightedRound={editScore ? { player: editScore.player, round: editScore.round } : null}
+            renderRoundTooltip={renderHighlightTooltip}
           />
         }
       >
