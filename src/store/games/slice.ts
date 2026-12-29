@@ -4,13 +4,13 @@ import { IRootState } from 'store/types';
 import { createMonitoredSlice } from '@adamldoyle/reduxjs-toolkit-monitored-slice';
 import { ILeagueWithMembers } from '../leagues/types';
 import { selectEloKFactor, selectSelectedLeague } from '../leagues/slice';
-import { IGame, ILeagueGamesState } from './types';
+import { IGame, IGameCollection, ILeagueGamesState } from './types';
 import { formatDivision, formatNumber, formatPercent } from 'shared/utils/numbers';
 import { calculateGameElos } from './elo';
 
 const { slice, selectors: baseSelectors, hooks, context } = createMonitoredSlice<
   IRootState,
-  IGame[],
+  IGameCollection,
   ILeagueGamesState,
   ILeagueWithMembers | null
 >(
@@ -19,20 +19,39 @@ const { slice, selectors: baseSelectors, hooks, context } = createMonitoredSlice
     initialState: {},
     reducers: {},
   },
-  [],
+  { games: [], seasons: [], currentSeasonId: null },
   async (selectedLeague) => {
-    if (!selectedLeague) {
-      return [];
-    }
+    const collection: IGameCollection = { games: [], seasons: [], currentSeasonId: null };
+    if (!selectedLeague) return collection;
 
-    const { games } = (await API.get('leagues', `/leagues/${selectedLeague.leagueKey}/games`, {})) as {
-      games: IGame[];
-    };
-    games.sort((a, b) => (a.data.config.datePlayed < b.data.config.datePlayed ? 1 : -1));
-    return games;
+    let after: string | undefined;
+    do {
+      const page: IGameCollection & { next?: string } = await API.get(
+        'leagues',
+        `/leagues/${selectedLeague.leagueKey}/games`,
+        { queryStringParameters: after ? { after } : {} },
+      );
+      collection.games.push(...page.games);
+      collection.seasons = page.seasons ?? [];
+      collection.currentSeasonId = page.currentSeasonId ?? null;
+      after = page.next;
+    } while (after);
+    collection.games.sort((a, b) => b.data.config.datePlayed - a.data.config.datePlayed);
+    return collection;
   },
   selectSelectedLeague,
 );
+
+const selectSeasonFilter = createSelector(
+  baseSelectors.selectData,
+  (state: IRootState) => state.leagues.seasonFilter,
+  ({ seasons }, filter) => (filter && (filter === 'none' || seasons.some((s) => s.id === filter)) ? filter : 'all'),
+);
+
+const selectGames = createSelector(baseSelectors.selectData, selectSeasonFilter, ({ games }, filter) => {
+  if (filter === 'all') return games;
+  return games.filter((game) => (game.seasonId ?? 'none') === filter);
+});
 
 const userAverages = (userValues: Record<string, number[]>): Record<string, number> => {
   return Object.entries(userValues).reduce<Record<string, number>>((acc, [email, values]) => {
@@ -69,7 +88,7 @@ const collectRoundsPlayed = (games: IGame[]) => {
   }, {});
 };
 
-const selectTotalBusts = createSelector(baseSelectors.selectData, (games) => {
+const selectTotalBusts = createSelector(selectGames, (games) => {
   return games.reduce<Record<string, number>>((acc, game) => {
     Object.values(game.data.playerStats).forEach((playerStats) => {
       if (!acc[playerStats.email]) {
@@ -81,7 +100,7 @@ const selectTotalBusts = createSelector(baseSelectors.selectData, (games) => {
   }, {});
 });
 
-const selectTotalGames = createSelector(baseSelectors.selectData, (games) => {
+const selectTotalGames = createSelector(selectGames, (games) => {
   return games.reduce<Record<string, number>>((acc, game) => {
     Object.values(game.data.playerStats).forEach((playerStats) => {
       if (!acc[playerStats.email]) {
@@ -95,7 +114,7 @@ const selectTotalGames = createSelector(baseSelectors.selectData, (games) => {
   }, {});
 });
 
-const selectScoresToClose = createSelector(baseSelectors.selectData, (games) => {
+const selectScoresToClose = createSelector(selectGames, (games) => {
   const rawScores: Record<string, number> = {};
   return games.reduce<Record<string, number[]>>((acc, game) => {
     game.data.config.players.forEach((email) => {
@@ -120,7 +139,7 @@ const selectScoresToClose = createSelector(baseSelectors.selectData, (games) => 
   }, {});
 });
 
-const selectRoundScores = createSelector(baseSelectors.selectData, (games) => {
+const selectRoundScores = createSelector(selectGames, (games) => {
   return games.reduce<Record<string, number[]>>((acc, game) => {
     game.data.rounds.forEach((round) => {
       Object.entries(round).forEach(([email, score]) => {
@@ -134,11 +153,11 @@ const selectRoundScores = createSelector(baseSelectors.selectData, (games) => {
   }, {});
 });
 
-const selectRoundsPlayed = createSelector(baseSelectors.selectData, (games) => {
+const selectRoundsPlayed = createSelector(selectGames, (games) => {
   return collectRoundsPlayed(games);
 });
 
-const selectAverageRoundsPlayedHistory = createSelector(baseSelectors.selectData, (games) => {
+const selectAverageRoundsPlayedHistory = createSelector(selectGames, (games) => {
   const gamesByMonth = games.reduce<Record<string, IGame[]>>((acc, game) => {
     const date = new Date(game.data.config.datePlayed);
     const year = date.getFullYear().toString();
@@ -167,7 +186,7 @@ const selectAverageRoundsPlayedHistory = createSelector(baseSelectors.selectData
   return averagesByMonth;
 });
 
-const selectTotalWins = createSelector(baseSelectors.selectData, (games) => {
+const selectTotalWins = createSelector(selectGames, (games) => {
   return games.reduce<Record<string, number>>((acc, game) => {
     Object.values(game.data.playerStats).forEach((playerStats) => {
       if (!acc[playerStats.email]) {
@@ -183,12 +202,13 @@ const selectTotalWins = createSelector(baseSelectors.selectData, (games) => {
 
 const buildEloHistory = (games: IGame[], eloKFactor: number, gameStop?: string) => {
   const sortedGames = [...games].sort((a, b) => (a.data.config.datePlayed < b.data.config.datePlayed ? -1 : 1));
-  const filteredGames = gameStop
-    ? sortedGames.slice(
-        0,
-        sortedGames.findIndex((game) => game.gameId === gameStop),
-      )
-    : sortedGames;
+  const filteredGames =
+    gameStop && sortedGames.some((game) => game.gameId === gameStop)
+      ? sortedGames.slice(
+          0,
+          sortedGames.findIndex((game) => game.gameId === gameStop),
+        )
+      : sortedGames;
   const masterElo: Record<string, number> = {};
   const allEmails = new Set<string>();
   const eloHistoryLookup = filteredGames.reduce<Record<number, { datePlayed: number; elos: Record<string, number> }>>(
@@ -221,15 +241,21 @@ const buildEloHistory = (games: IGame[], eloKFactor: number, gameStop?: string) 
   return { finalElo, eloHistory };
 };
 
-const selectEloHistory = createSelector(baseSelectors.selectData, selectEloKFactor, (games, eloKFactor) => {
+const selectEloHistory = createSelector(selectGames, selectEloKFactor, (games, eloKFactor) => {
   return buildEloHistory(games, eloKFactor, undefined);
 });
 
 const selectFilteredEloHistory = createSelector(
   baseSelectors.selectData,
+  selectSeasonFilter,
   selectEloKFactor,
   (state: unknown, gameStop: string) => gameStop,
-  (games, eloKFactor, gameStop) => {
+  (collection, filter, eloKFactor, gameStop) => {
+    const target = collection.games.find((game) => game.gameId === gameStop);
+    const games =
+      filter === 'all' || !target
+        ? collection.games
+        : collection.games.filter((game) => (game.seasonId ?? null) === (target.seasonId ?? null));
     return buildEloHistory(games, eloKFactor, gameStop);
   },
 );
@@ -262,7 +288,7 @@ const selectBestRoundRankings = createSelector(selectRoundScores, (roundScores) 
   return Object.entries(bestRoundScores).sort((a, b) => (a[1] < b[1] ? 1 : -1));
 });
 
-const selectTopTenRoundRankings = createSelector(baseSelectors.selectData, (games) => {
+const selectTopTenRoundRankings = createSelector(selectGames, (games) => {
   const roundScores = games.reduce<[string, number][]>((acc, game) => {
     game.data.rounds.forEach((round) => {
       Object.entries(round).forEach(([email, score]) => {
@@ -301,7 +327,7 @@ const selectRoundsAboveScoreRankings = createSelector(
 export const CLOSE_BREAKPOINT = 30;
 
 const selectAverageRoundsToCloseRankings = createSelector(
-  baseSelectors.selectData,
+  selectGames,
   (state: unknown, includeBusts: boolean) => includeBusts,
   (games, includeBusts) => {
     const rawScores: Record<string, number> = {};
@@ -353,7 +379,7 @@ const selectEloRankings = createSelector(selectEloHistory, ({ finalElo }) => {
   return Object.entries(finalElo).sort((a, b) => (a[1] > b[1] ? -1 : 1));
 });
 
-const selectHighestBustRankings = createSelector(baseSelectors.selectData, (games) => {
+const selectHighestBustRankings = createSelector(selectGames, (games) => {
   const highestBusts = games.reduce<Record<string, number>>((acc, game) => {
     const remaining: Record<string, number> = {};
     game.data.config.players.forEach((email) => {
@@ -382,7 +408,7 @@ const selectHighestBustRankings = createSelector(baseSelectors.selectData, (game
   return Object.entries(highestBusts).sort((a, b) => (a[1] > b[1] ? -1 : 1));
 });
 
-const selectCloseLossRankings = createSelector(baseSelectors.selectData, (games) => {
+const selectCloseLossRankings = createSelector(selectGames, (games) => {
   const closeLosses = games.reduce<Record<string, number>>((acc, game) => {
     const winner = Object.values(game.data.playerStats).find((playerStats) => playerStats.ranking === 1);
     if (!winner) {
@@ -401,7 +427,7 @@ const selectCloseLossRankings = createSelector(baseSelectors.selectData, (games)
   return Object.entries(closeLosses).sort((a, b) => (a[1] > b[1] ? -1 : 1));
 });
 
-const selectAverageRoundsInSingleDigits = createSelector(baseSelectors.selectData, (games) => {
+const selectAverageRoundsInSingleDigits = createSelector(selectGames, (games) => {
   const rawScores: Record<string, number> = {};
   const roundsInSingleDigits = games.reduce<Record<string, number[]>>((acc, game) => {
     game.data.config.players.forEach((email) => {
@@ -431,7 +457,7 @@ const selectAverageRoundsInSingleDigits = createSelector(baseSelectors.selectDat
   return Object.entries(averages).sort((a, b) => (a[1] < b[1] ? -1 : 1));
 });
 
-const selectAverageScoreBeforeClosingRangeRankings = createSelector(baseSelectors.selectData, (games) => {
+const selectAverageScoreBeforeClosingRangeRankings = createSelector(selectGames, (games) => {
   const rawScores: Record<string, number> = {};
   const averageScores = games.reduce<Record<string, number[]>>((acc, game) => {
     game.data.config.players.forEach((email) => {
@@ -460,7 +486,7 @@ const selectAverageScoreBeforeClosingRangeRankings = createSelector(baseSelector
   return Object.entries(averages).sort((a, b) => (a[1] > b[1] ? -1 : 1));
 });
 
-const selectQuitterRankings = createSelector(baseSelectors.selectData, (games) => {
+const selectQuitterRankings = createSelector(selectGames, (games) => {
   const quits = games.reduce<Record<string, number>>((acc, game) => {
     game.data.config.players.forEach((email) => {
       if (!acc[email]) {
@@ -479,6 +505,8 @@ const actions = slice.actions;
 const reducer = slice.reducer;
 const selectors = {
   ...baseSelectors,
+  selectGames,
+  selectSeasonFilter,
   selectAverageBustsRankings,
   selectAverageClosingScoreRankings,
   selectAverageRoundScoreRankings,

@@ -1,3 +1,4 @@
+import { SeasonView } from 'games/components/SeasonView';
 import { Box, CircularProgress } from '@material-ui/core';
 import { FC } from 'react';
 import { useHistory } from 'react-router-dom';
@@ -39,27 +40,29 @@ export const StatsPage: FC<StatsPageProps> = () => {
   }
 
   return (
-    <Box display="flex" flexWrap="wrap" gridGap={8}>
-      <EloCard onClick={() => history.push('/stats/elo')} />
-      <WinPercentCard />
-      <AverageRoundScoreCard />
-      <AverageScoreBeforeClosingRangeCard />
-      <AverageRoundsPlayedCard onClick={() => history.push('/stats/averageRounds')} />
-      <AverageClosingRoundCard />
-      <RoundsToFinishCard includeBusts />
-      <RoundsToFinishCard includeBusts={false} />
-      <BestScoreToCloseCard />
-      <AverageBustsCard />
-      <BestRoundsCard />
-      <BestRoundsEverCard />
-      <RoundsAboveScoreCard targetScore={50} />
-      <RoundsAboveScoreCard targetScore={100} />
-      <HighestBustScoreCard />
-      <AverageRoundsInSingleDigits />
-      <WinsCard />
-      <CloseLossesCard />
-      <GamesPlayedCard />
-      <QuitterRankingsCard />
-    </Box>
+    <SeasonView>
+      <Box display="flex" flexWrap="wrap" gridGap={8}>
+        <EloCard onClick={() => history.push('/stats/elo')} />
+        <WinPercentCard />
+        <AverageRoundScoreCard />
+        <AverageScoreBeforeClosingRangeCard />
+        <AverageRoundsPlayedCard onClick={() => history.push('/stats/averageRounds')} />
+        <AverageClosingRoundCard />
+        <RoundsToFinishCard includeBusts />
+        <RoundsToFinishCard includeBusts={false} />
+        <BestScoreToCloseCard />
+        <AverageBustsCard />
+        <BestRoundsCard />
+        <BestRoundsEverCard />
+        <RoundsAboveScoreCard targetScore={50} />
+        <RoundsAboveScoreCard targetScore={100} />
+        <HighestBustScoreCard />
+        <AverageRoundsInSingleDigits />
+        <WinsCard />
+        <CloseLossesCard />
+        <GamesPlayedCard />
+        <QuitterRankingsCard />
+      </Box>
+    </SeasonView>
   );
 };

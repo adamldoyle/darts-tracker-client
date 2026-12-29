@@ -1,3 +1,4 @@
+import { SeasonView } from 'games/components/SeasonView';
 import { FC } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
@@ -51,58 +52,60 @@ export const EloHistoryPage: FC<EloHistoryPageProps> = () => {
   }
 
   return (
-    <TableContainer>
-      ELO K-factor:{' '}
-      <input
-        type="number"
-        value={eloKFactor}
-        onChange={(evt) => {
-          dispatch(leagueActions.setEloKFactor(evt.target.value));
-        }}
-      />
-      <Box style={{ maxWidth: '80%' }}>
-        <Line
-          height={200}
-          data={{
-            labels: ['', ...eloHistory.map(({ datePlayed }) => new Date(datePlayed).toDateString())],
-            datasets: Object.keys(finalElo)
-              .sort((a, b) => a.localeCompare(b))
-              .map((email, emailIdx) => ({
-                label: `${playerDisplayMap?.[email] ?? email} (${finalElo[email]}, rank ${
-                  eloRankings.findIndex((value) => value[0] === email) + 1
-                })`,
-                data: [DEFAULT_ELO, ...eloHistory.map(({ elos }) => elos[email])],
-                backgroundColor: `#${playerColorMap?.[email]}`,
-                borderColor: `#${playerColorMap?.[email]}`,
-              })),
-          }}
-          options={{
-            indexAxis: 'x',
-            spanGaps: true,
+    <SeasonView>
+      <TableContainer>
+        ELO K-factor:{' '}
+        <input
+          type="number"
+          value={eloKFactor}
+          onChange={(evt) => {
+            dispatch(leagueActions.setEloKFactor(evt.target.value));
           }}
         />
-      </Box>
-      <Table>
-        <TableHead>
-          <TableRow>
-            <TableCell>Date</TableCell>
-            <TableCell>Rankings</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {reversedEloHistory.map(({ datePlayed, elos }) => (
-            <TableRow key={datePlayed}>
-              <TableCell>{new Date(datePlayed).toDateString()}</TableCell>
-              <TableCell>
-                {Object.entries(elos)
-                  .sort((a, b) => (a[1] < b[1] ? 1 : -1))
-                  .map(([email, elo]) => `${email}: ${elo}`)
-                  .join(', ')}
-              </TableCell>
+        <Box style={{ maxWidth: '80%' }}>
+          <Line
+            height={200}
+            data={{
+              labels: ['', ...eloHistory.map(({ datePlayed }) => new Date(datePlayed).toDateString())],
+              datasets: Object.keys(finalElo)
+                .sort((a, b) => a.localeCompare(b))
+                .map((email, emailIdx) => ({
+                  label: `${playerDisplayMap?.[email] ?? email} (${finalElo[email]}, rank ${
+                    eloRankings.findIndex((value) => value[0] === email) + 1
+                  })`,
+                  data: [DEFAULT_ELO, ...eloHistory.map(({ elos }) => elos[email])],
+                  backgroundColor: `#${playerColorMap?.[email]}`,
+                  borderColor: `#${playerColorMap?.[email]}`,
+                })),
+            }}
+            options={{
+              indexAxis: 'x',
+              spanGaps: true,
+            }}
+          />
+        </Box>
+        <Table>
+          <TableHead>
+            <TableRow>
+              <TableCell>Date</TableCell>
+              <TableCell>Rankings</TableCell>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </TableContainer>
+          </TableHead>
+          <TableBody>
+            {reversedEloHistory.map(({ datePlayed, elos }) => (
+              <TableRow key={datePlayed}>
+                <TableCell>{new Date(datePlayed).toDateString()}</TableCell>
+                <TableCell>
+                  {Object.entries(elos)
+                    .sort((a, b) => (a[1] < b[1] ? 1 : -1))
+                    .map(([email, elo]) => `${email}: ${elo}`)
+                    .join(', ')}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </SeasonView>
   );
 };

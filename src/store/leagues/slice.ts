@@ -22,7 +22,13 @@ const { slice, selectors: baseSelectors, hooks, context } = createMonitoredSlice
     },
     reducers: {
       selectLeague: (state, action: PayloadAction<ILeagueWithMembers>) => {
+        if (state.selectedLeague?.leagueKey !== action.payload.leagueKey) {
+          state.seasonFilter = 'all';
+        }
         state.selectedLeague = action.payload;
+      },
+      setSeasonFilter: (state, action: PayloadAction<string>) => {
+        state.seasonFilter = action.payload;
       },
       setEloKFactor: (state, action: PayloadAction<number>) => {
         state.eloKFactor = action.payload;

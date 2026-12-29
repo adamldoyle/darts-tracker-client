@@ -15,13 +15,31 @@ import CloseIcon from '@material-ui/icons/Close';
 import { Formik, Form } from 'formik';
 import * as Yup from 'yup';
 import { ILeagueWithMembers } from 'store/leagues/types';
-import { handleRootErrors, RootError, InputField, LeagueMemberListForm } from 'form/components';
+import {
+  handleRootErrors,
+  RootError,
+  InputField,
+  SelectField,
+  CheckboxField,
+  LeagueMemberListForm,
+} from 'form/components';
 import { useDelayedFormValidation } from 'form/hooks';
 
 const Schema = Yup.object({
   leagueKey: Yup.string().required('League key is required').default(''),
   name: Yup.string().required('Name is required').default(''),
-  membership: Yup.array().of(Yup.object({ email: Yup.string().required('Member is required')})).default([]),
+  currentSeason: Yup.string().default('none'),
+  creatingSeason: Yup.boolean().default(false),
+  seasonName: Yup.string()
+    .default('')
+    .when('creatingSeason', {
+      is: true,
+      then: Yup.string().trim().required('Enter a season name').max(80),
+    }),
+  makeCurrent: Yup.boolean().default(true),
+  membership: Yup.array()
+    .of(Yup.object({ email: Yup.string().required('Member is required') }))
+    .default([]),
 });
 
 const emptyFormDefaults = Schema.getDefault();
@@ -38,6 +56,8 @@ export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, open, onSubm
   const { formikValidationProps, onSubmit: onFormSubmit } = useDelayedFormValidation<League>();
   const formDefaults: League = league
     ? {
+        ...emptyFormDefaults,
+        currentSeason: league.currentSeasonId ?? 'none',
         leagueKey: league.leagueKey,
         name: league.name,
         membership: [...(league.membership ?? [])],
@@ -54,7 +74,7 @@ export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, open, onSubm
           }}
         >
           <Typography variant="h5" component="h2">
-            {league ? `Edit league` : `Add league`}
+            {league ? `Edit league — ${league.name}` : `Add league`}
           </Typography>
           <IconButton onClick={onCancel}>
             <CloseIcon />
@@ -65,6 +85,14 @@ export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, open, onSubm
         {...formikValidationProps}
         initialValues={formDefaults}
         validationSchema={Schema}
+        validate={(values) => {
+          if (
+            values.creatingSeason &&
+            league?.seasons?.some((s) => s.name.toLowerCase() === values.seasonName.trim().toLowerCase())
+          ) {
+            return { seasonName: 'That name is already in use.' };
+          }
+        }}
         onSubmit={handleRootErrors(async (values) => {
           if (!league) {
             await API.post('leagues', '/leagues', {
@@ -74,9 +102,18 @@ export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, open, onSubm
               },
             });
           }
-          await API.patch('leagues', `/leagues/${values.leagueKey}/membership`, {
-            body: values.membership,
-          });
+          if (!league || JSON.stringify(values.membership) !== JSON.stringify(formDefaults.membership)) {
+            await API.patch('leagues', `/leagues/${values.leagueKey}/membership`, {
+              body: values.membership,
+            });
+          }
+          if (league && (values.creatingSeason || values.currentSeason !== formDefaults.currentSeason)) {
+            await API.patch('leagues', `/leagues/${league.leagueKey}/seasons`, {
+              body: values.creatingSeason
+                ? { name: values.seasonName.trim(), makeCurrent: values.makeCurrent }
+                : { currentSeasonId: values.currentSeason === 'none' ? null : values.currentSeason },
+            });
+          }
           onSubmit();
         })}
       >
@@ -96,6 +133,49 @@ export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, open, onSubm
                       <InputField field="name" label="Name" />
                     </Grid>
                   </>
+                )}
+                {league && (
+                  <Grid item xs={12}>
+                    <Typography variant="h6">Seasons</Typography>
+                    {formProps.values.creatingSeason ? (
+                      <>
+                        <InputField
+                          field="seasonName"
+                          label="New season name"
+                          inputProps={{ maxLength: 80 }}
+                          autoFocus
+                        />
+                        <CheckboxField field="makeCurrent" label="Make this the current season" />
+                        <Button color="primary" onClick={() => formProps.setFieldValue('creatingSeason', false)}>
+                          Cancel new season
+                        </Button>
+                      </>
+                    ) : (
+                      <Grid container spacing={2} alignItems="center">
+                        <Grid item xs={12} sm={8}>
+                          <SelectField
+                            field="currentSeason"
+                            label="Current season"
+                            options={[
+                              { value: 'none', label: 'No season' },
+                              ...(league.seasons ?? []).map((s) => ({ value: s.id, label: s.name })),
+                            ]}
+                          />
+                          <Typography variant="caption">The default for new games in this league.</Typography>
+                        </Grid>
+                        <Grid item>
+                          <Button
+                            color="primary"
+                            variant="outlined"
+                            disabled={formProps.values.currentSeason !== formDefaults.currentSeason}
+                            onClick={() => formProps.setFieldValue('creatingSeason', true)}
+                          >
+                            Create season
+                          </Button>
+                        </Grid>
+                      </Grid>
+                    )}
+                  </Grid>
                 )}
                 <Grid item xs={12}>
                   <LeagueMemberListForm label="Membership" field="membership" rowLabel="Member" />

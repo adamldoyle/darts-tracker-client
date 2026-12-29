@@ -16,7 +16,11 @@ import { hooks as gameHooks } from 'store/games/slice';
 
 const Schema = Yup.object({
   gameMode: Yup.string().oneOf(Object.values(GameMode)).default(GameMode.OHONE),
-  scoringNumbers: Yup.array().of(Yup.number().default(0)).required('Set playable numbers').default([20, 19, 18, 17, 16, 15, 25]),
+  scoringNumbers: Yup.array()
+    .of(Yup.number().default(0))
+    .required('Set playable numbers')
+    .default([20, 19, 18, 17, 16, 15, 25]),
+  seasonId: Yup.string().default('current'),
   goal: Yup.number().required('Goal is required').min(1).default(301),
   players: Yup.array().of(Yup.string()).default([]),
   randomize: Yup.boolean().default(false),
@@ -37,7 +41,7 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
   const history = useHistory();
 
   const selectedLeague = useSelector(leagueSelectors.selectSelectedLeague);
-  const { makeStale: makeGamesStale } = gameHooks.useMonitoredData();
+  const { data, loading, makeStale: makeGamesStale } = gameHooks.useMonitoredData();
   const { formikValidationProps, onSubmit: onFormSubmit } = useDelayedFormValidation<SchemaType>();
 
   return (
@@ -70,7 +74,15 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
           };
           calculatePlayerStats(gameData);
           await API.put('leagues', `/leagues/${selectedLeague?.leagueKey}/games/${saveGameId}`, {
-            body: gameData,
+            body: {
+              ...gameData,
+              seasonId:
+                values.seasonId === 'current'
+                  ? data.currentSeasonId
+                  : values.seasonId === 'none'
+                  ? null
+                  : values.seasonId,
+            },
           });
           makeGamesStale();
 
@@ -85,29 +97,47 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
               <RootError formProps={formProps} />
             </Grid>
             <Grid item xs={12}>
-              <SelectField
-                field="gameMode"
-                label="Game Mode"
-                options={
-                  GameModeOptions
-                }
-                className={classes.formField}
-              />
+              <SelectField field="gameMode" label="Game Mode" options={GameModeOptions} className={classes.formField} />
             </Grid>
-            {formProps.values.gameMode === GameMode.OHONE && (<Grid item xs={12}>
-              <InputField field="goal" label="Goal" type="number" className={classes.formField} />
-            </Grid>)}
-            {formProps.values.gameMode === GameMode.CRICKET && (<Grid item xs={12}>
-              <SelectField
-                field="scoringNumbers"
-                label="Numbers to play"
-                options={
-                  [...Array.from(Array(21).keys()), 25].map((number) => ({ value: number, label: `${number}` })) ?? []
-                }
-                multiple
-                className={classes.formField}
-              />
-            </Grid>)}
+            {formProps.values.gameMode === GameMode.OHONE && (
+              <Grid item xs={12}>
+                <InputField field="goal" label="Goal" type="number" className={classes.formField} />
+              </Grid>
+            )}
+            {formProps.values.gameMode === GameMode.OHONE && (
+              <Grid item xs={12}>
+                <SelectField
+                  field="seasonId"
+                  label="Season"
+                  className={classes.formField}
+                  options={[
+                    {
+                      value: 'current',
+                      label: data.currentSeasonId
+                        ? `Current (${data.seasons.find((s) => s.id === data.currentSeasonId)?.name})`
+                        : 'No season',
+                    },
+                    ...(data.currentSeasonId ? [{ value: 'none', label: 'No season' }] : []),
+                    ...data.seasons
+                      .filter((s) => s.id !== data.currentSeasonId)
+                      .map((s) => ({ value: s.id, label: s.name })),
+                  ]}
+                />
+              </Grid>
+            )}
+            {formProps.values.gameMode === GameMode.CRICKET && (
+              <Grid item xs={12}>
+                <SelectField
+                  field="scoringNumbers"
+                  label="Numbers to play"
+                  options={
+                    [...Array.from(Array(21).keys()), 25].map((number) => ({ value: number, label: `${number}` })) ?? []
+                  }
+                  multiple
+                  className={classes.formField}
+                />
+              </Grid>
+            )}
             <Grid item xs={12}>
               <SelectField
                 field="players"
@@ -123,7 +153,7 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
               <CheckboxField field="randomize" label="Randomize players" />
             </Grid>
             <Grid item xs={12}>
-              <Button variant="contained" color="primary" type="submit" disabled={formProps.isSubmitting}>
+              <Button variant="contained" color="primary" type="submit" disabled={loading || formProps.isSubmitting}>
                 Create game
               </Button>
             </Grid>

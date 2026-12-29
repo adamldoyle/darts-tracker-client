@@ -20,6 +20,7 @@ import CheckCircleIcon from '@material-ui/icons/CheckCircle';
 import RadioButtonUncheckedIcon from '@material-ui/icons/RadioButtonUnchecked';
 import { ILeague, ILeagueWithMembers } from 'store/leagues/types';
 import { hooks, actions, selectors } from 'store/leagues/slice';
+import { actions as gameActions } from 'store/games/slice';
 import { EditLeagueModal } from '../EditLeagueModal';
 
 const useStyles = makeStyles((theme) => ({
@@ -71,7 +72,8 @@ export const LeaguesList: FC<LeaguesListProps> = () => {
   const handleEditSubmit = () => {
     makeStale();
     setEditingLeague(null);
-    if (selectedLeague) {
+    if (selectedLeague && selectedLeague.leagueKey === editingLeague?.leagueKey) {
+      dispatch(gameActions.makeStale(null));
       selectLeague(selectedLeague.leagueKey);
     }
   };
