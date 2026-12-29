@@ -26,6 +26,11 @@ export type IAllPlayerGameStats = Record<string, IPlayerGameStats>;
 export interface IGameData {
   config: IGameConfig;
   rounds: IRounds;
+  /**
+   * Darts behind each total in `rounds`, by the same round index. Turns entered before darts were tracked have no entry.
+   * A null dart was not thrown because the turn had already ended.
+   */
+  dartRounds?: DartRound[];
   playerStats: IAllPlayerGameStats;
 }
 
@@ -67,12 +72,21 @@ export interface RoundInfo {
   player: string;
   round: number;
   dart: number | null;
+  /** Present when an event condenses multiple darts from the same round. */
+  darts?: number[];
+}
+
+export interface GameEventReaction {
+  image: string;
+  label: string;
 }
 
 export interface GameEvent {
   roundInfo: RoundInfo;
   eventName: string;
   eventDescription: string;
+  sticky?: boolean;
+  reaction?: GameEventReaction;
 }
 
 export interface ICricketGameData {

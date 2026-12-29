@@ -1,7 +1,7 @@
 import { DartboardClickDetails } from '../DartboardWrapper';
 import { Collapse, Box, Typography, makeStyles } from '@material-ui/core';
 import { GameEvent, RoundInfo } from '../../../store/games/types';
-import { useMemo } from 'react';
+import { CSSProperties, useMemo } from 'react';
 import { getIsSameRound } from '../../../store/games/helpers';
 
 const useStyles = makeStyles((theme) => ({
@@ -36,7 +36,7 @@ const useStyles = makeStyles((theme) => ({
   },
   score: {
     color: '#FFD85D',
-  }
+  },
 }));
 
 interface DartScoreProps {
@@ -48,11 +48,22 @@ interface DartScoreProps {
   className?: string;
   gameEvents?: GameEvent[];
   roundInfo?: RoundInfo;
+  highlightStyle?: CSSProperties;
 }
 
 // FIXME: Add color border on top for designated player
 
-export const DartScore = ({ dart, onClick, roundInfo, gameEvents, disabled = false, selected = false, className = '', position = 'default' }: DartScoreProps) => {
+export const DartScore = ({
+  dart,
+  onClick,
+  roundInfo,
+  gameEvents,
+  highlightStyle,
+  disabled = false,
+  selected = false,
+  className = '',
+  position = 'default',
+}: DartScoreProps) => {
   const classes = useStyles();
   const myEvents = useMemo(() => {
     return gameEvents?.filter((ge) => getIsSameRound(ge.roundInfo, roundInfo)) ?? [];
@@ -63,12 +74,17 @@ export const DartScore = ({ dart, onClick, roundInfo, gameEvents, disabled = fal
 
   return (
     <Collapse in={!!dart} timeout={500}>
-      <Box onClick={onClick} className={`${classes.scoreWrapper} ${position === 'right' ? 
-        classes.scoreOuterRight : position === 'left' ? classes.scoreOuterLeft : ''} ${
-        disabled ? classes.disabled : selected ? classes.selected : ''} ${className} ${
-        isScoring ? classes.score : ''} ${isCricketHit ? classes.hit : ''}`}>
-        <Typography>{dart?.bed}</Typography>
+      <Box
+        onClick={onClick}
+        style={highlightStyle}
+        className={`${classes.scoreWrapper} ${
+          position === 'right' ? classes.scoreOuterRight : position === 'left' ? classes.scoreOuterLeft : ''
+        } ${disabled ? classes.disabled : selected ? classes.selected : ''} ${className} ${
+          isScoring ? classes.score : ''
+        } ${isCricketHit ? classes.hit : ''}`}
+      >
+        <Typography style={{ fontWeight: highlightStyle?.fontWeight }}>{dart?.bed}</Typography>
       </Box>
     </Collapse>
-  )
-}
+  );
+};
