@@ -45,12 +45,20 @@ const { slice, selectors: baseSelectors, hooks, context } = createMonitoredSlice
 const selectSeasonFilter = createSelector(
   baseSelectors.selectData,
   (state: IRootState) => state.leagues.seasonFilter,
-  ({ seasons }, filter) => (filter && (filter === 'none' || seasons.some((s) => s.id === filter)) ? filter : 'all'),
+  ({ seasons }, filter): string[] | 'all' => {
+    if (!filter || filter === 'all') return 'all';
+    const ids = Array.isArray(filter) ? filter : [filter];
+    if (!ids.length) return [];
+    const available = new Set([...seasons.map((s) => s.id), 'none']);
+    const selected = ids.filter((id) => available.has(id));
+    return selected.length ? selected : 'all';
+  },
 );
 
 const selectGames = createSelector(baseSelectors.selectData, selectSeasonFilter, ({ games }, filter) => {
   if (filter === 'all') return games;
-  return games.filter((game) => (game.seasonId ?? 'none') === filter);
+  const selected = new Set(filter);
+  return games.filter((game) => selected.has(game.seasonId ?? 'none'));
 });
 
 const userAverages = (userValues: Record<string, number[]>): Record<string, number> => {
@@ -247,15 +255,16 @@ const selectEloHistory = createSelector(selectGames, selectEloKFactor, (games, e
 
 const selectFilteredEloHistory = createSelector(
   baseSelectors.selectData,
-  selectSeasonFilter,
+  selectGames,
   selectEloKFactor,
   (state: unknown, gameStop: string) => gameStop,
-  (collection, filter, eloKFactor, gameStop) => {
+  (collection, selectedGames, eloKFactor, gameStop) => {
     const target = collection.games.find((game) => game.gameId === gameStop);
+    // A game opened directly outside the selection uses its own season.
     const games =
-      filter === 'all' || !target
-        ? collection.games
-        : collection.games.filter((game) => (game.seasonId ?? null) === (target.seasonId ?? null));
+      target && !selectedGames.includes(target)
+        ? collection.games.filter((game) => (game.seasonId ?? null) === (target.seasonId ?? null))
+        : selectedGames;
     return buildEloHistory(games, eloKFactor, gameStop);
   },
 );

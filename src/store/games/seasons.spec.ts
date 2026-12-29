@@ -15,7 +15,7 @@ const game = (gameId: string, day: number, seasonId?: string) => ({
   ]),
 });
 const games = [game('3', 3, 'cup'), game('2', 2, 'open'), game('1', 1)];
-const state = (seasonFilter?: string) =>
+const state = (seasonFilter?: string | string[]) =>
   ({
     leagues: { seasonFilter, eloKFactor: 10 },
     games: {
@@ -46,4 +46,21 @@ test('legacy games are unassigned and count in continuous all-season Elo', () =>
   expect(selectors.selectEloHistory(state('all')).eloHistory).toHaveLength(3);
   expect(selectors.selectEloHistory(state('all')).finalElo.a).toBeGreaterThan(1510);
   expect(selectors.selectFilteredEloHistory(state('all'), '3').eloHistory).toHaveLength(2);
+});
+
+test('selected seasons share one chronological Elo history, including on the scoreboard', () => {
+  const combined = state(['cup', 'open']);
+  expect(selectors.selectGames(combined)).toEqual(games.slice(0, 2));
+  expect(selectors.selectTotalWinsRankings(combined)[0]).toEqual(['a', 2]);
+  expect(selectors.selectEloHistory(combined).finalElo.a).toBeGreaterThan(1505);
+  expect(selectors.selectEloHistory(combined).eloHistory).toHaveLength(2);
+  expect(selectors.selectFilteredEloHistory(combined, '3').finalElo.a).toBe(1505);
+  expect(selectors.selectFilteredEloHistory(state(['open']), '3').finalElo).toEqual({});
+});
+
+test('No season combines with named seasons and stale IDs are ignored', () => {
+  expect(selectors.selectGames(state(['cup', 'none']))).toEqual([games[0], games[2]]);
+  expect(selectors.selectGames(state(['removed', 'open']))).toEqual([games[1]]);
+  expect(selectors.selectGames(state(['removed']))).toEqual(games);
+  expect(selectors.selectGames(state([]))).toEqual([]);
 });
