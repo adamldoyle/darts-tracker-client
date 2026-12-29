@@ -1,14 +1,56 @@
-import { render } from '@testing-library/react';
-import { EditLeagueModal, EditLeagueModalProps } from './EditLeagueModal.component';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { API } from 'aws-amplify';
+import { EditLeagueModal } from './EditLeagueModal.component';
 
-describe('EditLeagueModal', () => {
-  const DEFAULT_PROPS: EditLeagueModalProps = {};
+jest.mock('aws-amplify', () => ({ API: { patch: jest.fn() } }));
 
-  const renderComponent = (props: Partial<EditLeagueModalProps>) => {
-    return render(<EditLeagueModal {...DEFAULT_PROPS} {...props} />);
-  }
+const league = {
+  leagueKey: 'office',
+  name: 'Office',
+  createdAt: new Date(),
+  updatedAt: new Date(),
+  membership: [],
+  seasons: [
+    { id: 'cup', name: 'Cup' },
+    { id: 'open', name: 'Open' },
+  ],
+  currentSeasonId: 'cup',
+};
 
-  test('renders', () => {
-    renderComponent({});
-  });
+const edit = () => render(<EditLeagueModal league={league} open onSubmit={jest.fn()} onCancel={jest.fn()} />);
+
+beforeEach(() => jest.clearAllMocks());
+
+test('creates a season without changing the default or rewriting membership', async () => {
+  edit();
+  fireEvent.click(screen.getByText('Create season'));
+  fireEvent.change(screen.getByLabelText('New season name'), { target: { value: ' Winter ' } });
+  fireEvent.click(screen.getByLabelText('Make this the current season'));
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() =>
+    expect(API.patch).toHaveBeenCalledWith('leagues', '/leagues/office/seasons', {
+      body: { name: 'Winter', makeCurrent: false },
+    }),
+  );
+  expect(API.patch).toHaveBeenCalledTimes(1);
+});
+
+test('switches the default for the league being edited', async () => {
+  edit();
+  fireEvent.mouseDown(screen.getByText('Cup'));
+  fireEvent.click(await screen.findByText('Open'));
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() =>
+    expect(API.patch).toHaveBeenCalledWith('leagues', '/leagues/office/seasons', {
+      body: { currentSeasonId: 'open' },
+    }),
+  );
+});
+
+test('cancelling a new season makes no requests', () => {
+  edit();
+  fireEvent.click(screen.getByText('Create season'));
+  fireEvent.click(screen.getByText('Cancel new season'));
+  expect(screen.getByText('Cup')).toBeInTheDocument();
+  expect(API.patch).not.toHaveBeenCalled();
 });

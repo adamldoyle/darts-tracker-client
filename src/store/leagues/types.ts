@@ -6,7 +6,14 @@ export interface IPlayer {
   colorCode?: string;
 }
 
+export interface ISeason {
+  id: string;
+  name: string;
+}
+
 export interface ILeague {
+  seasons?: ISeason[];
+  currentSeasonId?: string | null;
   leagueKey: string;
   name: string;
   createdAt: Date;

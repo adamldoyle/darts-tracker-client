@@ -1,3 +1,4 @@
+import { ISeason } from '../leagues/types';
 import { IMonitoredState } from '@adamldoyle/reduxjs-toolkit-monitored-slice';
 import { DartboardClickDetails } from '../../scoreboard/components';
 
@@ -40,7 +41,7 @@ export interface IGame {
 
 export interface IGameCollection {
   games: IGame[];
-  seasons: { id: string; name: string }[];
+  seasons: ISeason[];
   currentSeasonId: string | null;
 }
 
