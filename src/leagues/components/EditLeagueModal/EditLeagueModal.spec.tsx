@@ -54,3 +54,25 @@ test('cancelling a new season makes no requests', () => {
   expect(screen.getByText('Cup')).toBeInTheDocument();
   expect(API.patch).not.toHaveBeenCalled();
 });
+
+test.each([undefined, true])('toggles inactive from %s without losing player details', async (inactive) => {
+  const member = { email: 'former@example.com', displayName: 'Sam', colorCode: 'abc123', inactive };
+  const self = { email: 'me@example.com' };
+  render(
+    <EditLeagueModal
+      league={{ ...league, membership: [self, member] }}
+      currentEmail={self.email}
+      open
+      onSubmit={jest.fn()}
+      onCancel={jest.fn()}
+    />,
+  );
+  expect(screen.getByLabelText('Inactive me@example.com')).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Inactive former@example.com'));
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() =>
+    expect(API.patch).toHaveBeenCalledWith('leagues', '/leagues/office/membership', {
+      body: [self, { ...member, inactive: !inactive }],
+    }),
+  );
+});

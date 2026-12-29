@@ -2,6 +2,7 @@ import { IMonitoredState } from '@adamldoyle/reduxjs-toolkit-monitored-slice';
 
 export interface IPlayer {
   email: string;
+  inactive?: boolean;
   displayName?: string;
   colorCode?: string;
 }
