@@ -262,4 +262,22 @@ describe('Scoreboard', () => {
     const tickerTooltip = await screen.findByRole('tooltip');
     [/alice round # 1/, ...explanations].forEach((text) => expect(tickerTooltip).toHaveTextContent(text));
   });
+
+  test.each([
+    { scoringScores: [10, 10], startColumn: 3 },
+    { scoringScores: [4, 4, 4, 4, 4], startColumn: 1 },
+  ])('wraps closing-range scores starting in column $startColumn', async ({ scoringScores, startColumn }) => {
+    const scores = [...scoringScores, 7, 6];
+    await renderComponent(
+      scores.map((score) => ({ [ALICE]: score })),
+      50,
+    );
+    const scoringChips = document.querySelectorAll('[data-phase="scoring"] span');
+    const closingChips = document.querySelectorAll<HTMLElement>('[data-phase="closing"] span');
+    expect(Array.from(scoringChips).map((chip) => chip.textContent)).toEqual(scoringScores.map(String));
+    expect(Array.from(closingChips).map((chip) => chip.textContent)).toEqual(['7', '6']);
+    expect(closingChips[0].style.gridColumnStart).toBe(`${startColumn}`);
+    expect(closingChips[1].style.gridColumnStart).toBeFalsy();
+    expect(screen.getByText('Closing (≤ 30)')).toBeInTheDocument();
+  });
 });

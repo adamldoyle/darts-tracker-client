@@ -30,7 +30,7 @@ import {
   scoreTurn,
   sumDarts,
 } from 'store/games/helpers';
-import { selectors as gamesSelectors } from 'store/games/slice';
+import { CLOSE_BREAKPOINT, selectors as gamesSelectors } from 'store/games/slice';
 import { playerUtils } from 'shared/utils';
 import { formatDivision, formatNumber } from 'shared/utils/numbers';
 import { hooks as gameHooks } from 'store/games/slice';
@@ -51,6 +51,7 @@ const NO_DART_ROUNDS: DartRound[] = [];
 // FIXME: should we fallback charts and displays to original color options?
 const DEFAULT_PLAYER_COLOR = '#808080';
 const ACTIVE_TINT_OPACITY = 0.25;
+const ROUND_SCORE_COLUMNS = 5;
 
 const NOT_THROWN: DartboardClickDetails = { bed: '–', ring: '', score: 0 };
 
@@ -108,9 +109,34 @@ const useStyles = makeStyles((theme) => ({
   roundScores: {
     maxWidth: 150,
   },
+  closingRangeSection: {
+    // Negative side margins cancel the padding and border, keeping the columns aligned with the scoring grid
+    margin: `${theme.spacing(0.5)}px -${theme.spacing(0.5) + 1}px 0`,
+    padding: theme.spacing(0.5),
+    border: '1px dashed rgba(105, 240, 174, 0.55)',
+    borderRadius: theme.shape.borderRadius,
+    backgroundColor: 'rgba(105, 240, 174, 0.1)',
+  },
+  closingPhaseHint: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: theme.spacing(0.5),
+    marginTop: theme.spacing(0.5),
+    fontSize: '0.6rem',
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    color: '#69f0ae',
+  },
+  closingPhaseSwatch: {
+    width: 8,
+    height: 8,
+    borderRadius: 2,
+    border: '1px dashed rgba(105, 240, 174, 0.7)',
+    backgroundColor: 'rgba(105, 240, 174, 0.15)',
+  },
   roundScoresList: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+    gridTemplateColumns: `repeat(${ROUND_SCORE_COLUMNS}, minmax(0, 1fr))`,
     gap: theme.spacing(0.5),
   },
   roundScoreChip: {
@@ -584,9 +610,43 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
     const color = playerColors[player] ?? DEFAULT_PLAYER_COLOR;
     const isActive = !gameOver && player === currentPlayer;
     const stats = playerStats[player];
-    const playerRoundIndices = rounds
-      .map((round, idx) => (round[player] !== undefined ? idx : -1))
-      .filter((idx) => idx !== -1);
+    let runningTotal = 0;
+    const scoringRounds: number[] = [];
+    const closingRounds: number[] = [];
+    rounds.forEach((round, idx) => {
+      const score = round[player];
+      if (score === undefined) {
+        return;
+      }
+      const inClosingRange = gameConfig.goal - runningTotal <= CLOSE_BREAKPOINT;
+      (inClosingRange ? closingRounds : scoringRounds).push(idx);
+      if (score !== -1) {
+        runningTotal += score;
+      }
+    });
+    // The closing grid picks up in the column where the scoring grid left off
+    const closingStartColumn = (scoringRounds.length % ROUND_SCORE_COLUMNS) + 1;
+
+    const renderRoundChip = (roundNum: number, gridColumnStart?: number) => {
+      const isSelectedRound = editScore?.player === player && editScore?.round === roundNum;
+      const highlights = getRoundHighlights(player, roundNum);
+      const highlightStyle = combineHighlightStyles(highlights);
+      const chipStyle = isSelectedRound
+        ? { borderColor: color, ...highlightStyle, backgroundColor: fade(color, 0.25), boxShadow: undefined }
+        : highlightStyle;
+      return (
+        <Tooltip key={roundNum} title={renderHighlightTooltip(player, roundNum) ?? ''}>
+          <span
+            className={classes.roundScoreChip}
+            data-highlights={highlights.map(({ id }) => id).join(' ') || undefined}
+            onClick={() => handleRoundScoreClick(player, roundNum)}
+            style={{ ...chipStyle, gridColumnStart }}
+          >
+            {renderScore(roundNum, player)}
+          </span>
+        </Tooltip>
+      );
+    };
     return (
       <tr
         key={player}
@@ -611,28 +671,26 @@ export const Scoreboard: FC<ScoreboardProps> = () => {
             {gameConfig.forfeits?.includes(player) ? (<b> FORFEIT</b>) : closed && (<b> CLOSED</b>)}
           </div>
           <div className={classes.roundScores}>
-            <div className={classes.roundScoresList}>
-              {playerRoundIndices.map((roundNum) => {
-                const isSelectedRound = editScore?.player === player && editScore?.round === roundNum;
-                const highlights = getRoundHighlights(player, roundNum);
-                const highlightStyle = combineHighlightStyles(highlights);
-                const chipStyle = isSelectedRound
-                  ? { borderColor: color, ...highlightStyle, backgroundColor: fade(color, 0.25), boxShadow: undefined }
-                  : highlightStyle;
-                return (
-                  <Tooltip key={roundNum} title={renderHighlightTooltip(player, roundNum) ?? ''}>
-                    <span
-                      className={classes.roundScoreChip}
-                      data-highlights={highlights.map(({ id }) => id).join(' ') || undefined}
-                      onClick={() => handleRoundScoreClick(player, roundNum)}
-                      style={chipStyle}
-                    >
-                      {renderScore(roundNum, player)}
-                    </span>
-                  </Tooltip>
-                );
-              })}
-            </div>
+            {scoringRounds.length > 0 && (
+              <div className={classes.roundScoresList} data-phase="scoring">
+                {scoringRounds.map((roundNum) => renderRoundChip(roundNum))}
+              </div>
+            )}
+            {closingRounds.length > 0 && (
+              <>
+                <div className={classes.closingRangeSection} data-phase="closing">
+                  <div className={classes.roundScoresList}>
+                    {closingRounds.map((roundNum, idx) =>
+                      renderRoundChip(roundNum, idx === 0 ? closingStartColumn : undefined),
+                    )}
+                  </div>
+                </div>
+                <div className={classes.closingPhaseHint}>
+                  <span className={classes.closingPhaseSwatch} />
+                  <span>Closing (≤ {CLOSE_BREAKPOINT})</span>
+                </div>
+              </>
+            )}
           </div>
         </td>
         <td className={classes.scoreCell}>
