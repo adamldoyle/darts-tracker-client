@@ -27,6 +27,7 @@ export interface ILeagueWithMembers extends ILeague {
 
 export interface ILeaguesState extends IMonitoredState<ILeague[]> {
   selectedLeague: ILeagueWithMembers | null;
-  seasonFilter?: string;
+  // Older persisted selections contain a single season ID.
+  seasonFilter?: string | string[];
   eloKFactor: number;
 }
