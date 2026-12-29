@@ -1,3 +1,4 @@
+import { SeasonView } from 'games/components/SeasonView';
 import { FC } from 'react';
 import { useSelector } from 'react-redux';
 import { Box, CircularProgress } from '@material-ui/core';
@@ -57,23 +58,25 @@ export const AverageRoundsHistoryPage: FC<AverageRoundsHistoryPageProps> = () =>
   }
 
   return (
-    <Box style={{ maxWidth: '80%' }}>
-      <Line
-        height={200}
-        data={{
-          labels: sortedRoundsHistory.map(([month]) => month),
-          datasets: allEmails.map((email, emailIdx) => ({
-            label: email,
-            data: sortedRoundsHistory.map(([, monthAverages]) => monthAverages[email]),
-            backgroundColor: colors[emailIdx % colors.length],
-            borderColor: colors[emailIdx % colors.length],
-          })),
-        }}
-        options={{
-          indexAxis: 'x',
-          spanGaps: true,
-        }}
-      />
-    </Box>
+    <SeasonView>
+      <Box style={{ maxWidth: '80%' }}>
+        <Line
+          height={200}
+          data={{
+            labels: sortedRoundsHistory.map(([month]) => month),
+            datasets: allEmails.map((email, emailIdx) => ({
+              label: email,
+              data: sortedRoundsHistory.map(([, monthAverages]) => monthAverages[email]),
+              backgroundColor: colors[emailIdx % colors.length],
+              borderColor: colors[emailIdx % colors.length],
+            })),
+          }}
+          options={{
+            indexAxis: 'x',
+            spanGaps: true,
+          }}
+        />
+      </Box>
+    </SeasonView>
   );
 };

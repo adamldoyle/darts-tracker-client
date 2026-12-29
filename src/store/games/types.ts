@@ -32,12 +32,19 @@ export interface IGameData {
 export interface IGame {
   leagueKey: string;
   gameId: string;
+  seasonId?: string | null;
   data: IGameData;
   createdAt: number;
   updatedAt: number;
 }
 
-export type ILeagueGamesState = IMonitoredState<IGame[]>;
+export interface IGameCollection {
+  games: IGame[];
+  seasons: { id: string; name: string }[];
+  currentSeasonId: string | null;
+}
+
+export type ILeagueGamesState = IMonitoredState<IGameCollection>;
 
 
 /**
