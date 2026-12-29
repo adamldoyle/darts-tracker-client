@@ -1,4 +1,5 @@
-import { FC } from 'react';
+import { ILeagueWithMembers } from 'store/leagues/types';
+import { FC, useEffect, useState } from 'react';
 import { v4 as uuid } from 'uuid';
 import { API } from 'aws-amplify';
 import { useSelector } from 'react-redux';
@@ -43,6 +44,29 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
   const selectedLeague = useSelector(leagueSelectors.selectSelectedLeague);
   const { data, loading, makeStale: makeGamesStale } = gameHooks.useMonitoredData();
   const { formikValidationProps, onSubmit: onFormSubmit } = useDelayedFormValidation<SchemaType>();
+
+  const leagueKey = selectedLeague?.leagueKey;
+  const [roster, setRoster] = useState<ILeagueWithMembers>();
+  const [failed, setFailed] = useState(false);
+  // The persisted league may predate another member's roster changes.
+  useEffect(() => {
+    if (!leagueKey) return;
+    let cancelled = false;
+    setFailed(false);
+    API.get('leagues', `/leagues/${leagueKey}`, {})
+      .then((league: ILeagueWithMembers) => {
+        if (!cancelled) setRoster(league);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leagueKey]);
+
+  if (failed) return <p role="alert">Could not load members. Refresh or choose another league.</p>;
+  if (!roster || roster.leagueKey !== leagueKey) return <p>Loading members…</p>;
 
   return (
     <Formik
@@ -142,9 +166,9 @@ export const CreateGamePage: FC<CreateGamePageProps> = () => {
               <SelectField
                 field="players"
                 label="Players"
-                options={
-                  selectedLeague?.membership.map((member) => ({ value: member.email, label: member.email })) ?? []
-                }
+                options={roster.membership
+                  .filter((member) => !member.inactive)
+                  .map((member) => ({ value: member.email, label: member.email }))}
                 multiple
                 className={classes.formField}
               />

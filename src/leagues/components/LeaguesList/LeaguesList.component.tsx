@@ -1,5 +1,6 @@
 import { useState, FC } from 'react';
 import { API } from 'aws-amplify';
+import { selectEmail } from 'store/auth/slice';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   Box,
@@ -42,6 +43,7 @@ export interface LeaguesListProps {}
 
 export const LeaguesList: FC<LeaguesListProps> = () => {
   const dispatch = useDispatch();
+  const currentEmail = useSelector(selectEmail);
   const classes = useStyles();
 
   const [selectingLeague, setSelectingLeague] = useState<string | null>(null);
@@ -100,8 +102,14 @@ export const LeaguesList: FC<LeaguesListProps> = () => {
       )}
       {!loading && (
         <>
-          <EditLeagueModal open={addModalOpen} onSubmit={handleAddSubmit} onCancel={() => setAddModalOpen(false)} />
           <EditLeagueModal
+            currentEmail={currentEmail}
+            open={addModalOpen}
+            onSubmit={handleAddSubmit}
+            onCancel={() => setAddModalOpen(false)}
+          />
+          <EditLeagueModal
+            currentEmail={currentEmail}
             league={editingLeague ?? undefined}
             open={!!editingLeague}
             onSubmit={handleEditSubmit}

@@ -47,12 +47,13 @@ type League = typeof emptyFormDefaults;
 
 export interface EditLeagueModalProps {
   league?: ILeagueWithMembers;
+  currentEmail?: string | null;
   open: boolean;
   onSubmit: () => void;
   onCancel: () => void;
 }
 
-export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, open, onSubmit, onCancel }) => {
+export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, currentEmail, open, onSubmit, onCancel }) => {
   const { formikValidationProps, onSubmit: onFormSubmit } = useDelayedFormValidation<League>();
   const formDefaults: League = league
     ? {
@@ -178,7 +179,12 @@ export const EditLeagueModal: FC<EditLeagueModalProps> = ({ league, open, onSubm
                   </Grid>
                 )}
                 <Grid item xs={12}>
-                  <LeagueMemberListForm label="Membership" field="membership" rowLabel="Member" />
+                  <LeagueMemberListForm
+                    currentEmail={currentEmail}
+                    label="Membership"
+                    field="membership"
+                    rowLabel="Member"
+                  />
                 </Grid>
               </Grid>
             </DialogContent>
